@@ -5,7 +5,9 @@
 #include <cstdint>
 
 #if defined(FREEINK_DEVICE_X3) && FREEINK_DEVICE_X3
+#ifndef COZY_COVER_HAS_X3
 #define COZY_COVER_HAS_X3 0
+#endif
 #define COZY_COVER_HAS_X4 0
 #elif (defined(FREEINK_DEVICE_X4CLASSIC) && FREEINK_DEVICE_X4CLASSIC) || \
       (defined(FREEINK_DEVICE_X4PRO) && FREEINK_DEVICE_X4PRO) || \

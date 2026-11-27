@@ -169,6 +169,8 @@ def rename_firmware(source, target, env):
     if os.environ.get('CROSSIMPLE_EXPORT_BIN') == '1':
         if env['PIOENV'] == 'default':
             dev_name = 'x3'
+        elif env['PIOENV'] == 'x3-cozy':
+            dev_name = 'x3-cozy'
         elif env['PIOENV'] == 'x4-classic-noel':
             dev_name = 'x4-classic-noel'
         elif env['PIOENV'] == 'x4-classic':
