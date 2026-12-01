@@ -70,6 +70,8 @@ class Bitmap {
   ~Bitmap();
   BmpReaderError parseHeaders();
   BmpReaderError readNextRow(uint8_t* data, uint8_t* rowBuffer) const;
+  BmpReaderError readRawRow(int fileRow, uint8_t* rowBuffer) const;
+  uint8_t sampleLuminance(const uint8_t* rowBuffer, int x) const { return pixelLuminance(rowBuffer, x); }
   BmpReaderError rewindToData() const;
   // Downsample high-color images before error diffusion. This is intentionally
   // limited to smaller output dimensions; the renderer still handles upscale.

@@ -1577,7 +1577,10 @@ void setup() {
   // loading until the reader needs to render a new page or menu.
   const bool preloadSdReaderFont = bootToReaderFromState && !shouldRestoreSleepFrame;
 
-  setupDisplayAndFonts(SleepWakePolicy::shouldInitializeSeamlessly(resume, isUc8279X3, hasValidSleepFrame),
+  const bool seamlessDisplayInit =
+      SleepWakePolicy::shouldInitializeSeamlessly(resume, isUc8279X3, hasValidSleepFrame) ||
+      (resume == BootResume::SplashlessWake && gpio.deviceIsX3());
+  setupDisplayAndFonts(seamlessDisplayInit,
                        resume != BootResume::Network, useReaderRenderStack, preloadSdReaderFont);
   logBootHeap("display and font resolver ready");
 
@@ -1591,9 +1594,11 @@ void setup() {
               static_cast<unsigned long>(snapshotTarget), ESP.getFreeHeap(), ESP.getMaxAllocHeap());
       break;
     case BootResume::SplashlessWake:
-      // Like upstream, clean the first Home paint unless a saved frame restores
-      // the controller baseline or the recovery below already clears the panel.
-      x3WakeNeedsRefresh = gpio.deviceIsX3();
+      // Unlock FAST_REFRESH on X3 wake instead of forcing a 1.7s HALF_REFRESH cleanup pass.
+      x3WakeNeedsRefresh = false;
+      if (gpio.deviceIsX3()) {
+        allowFastInitialReaderRefresh = true;
+      }
       // One-shot flag: re-arm the splash for the next ordinary boot. Save
       // before any blocking paint path so a hang can't strand us in a
       // splashless-with-no-frame loop on the next boot.

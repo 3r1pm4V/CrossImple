@@ -588,8 +588,11 @@ void SleepActivity::onEnter() {
   const bool sleepScreenUsesRecentBooks = sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::READING_STATS_SLEEP ||
                                           sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::MINIMAL_SLEEP ||
                                           sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::MINIMAL_STATS_SLEEP ||
-                                          sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::DASHBOARD_SLEEP ||
-                                          sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COZY_COVER;
+                                          sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::DASHBOARD_SLEEP
+#if !COZY_COVER_HAS_X3
+                                          || sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COZY_COVER
+#endif
+                                          ;
   const std::string& recentBookPath = currentBookPath.empty() ? APP_STATE.openEpubPath : currentBookPath;
   if (sleepScreenUsesRecentBooks && !recentBookPath.empty()) {
     RECENT_BOOKS.ensureLoaded();
@@ -687,8 +690,12 @@ bool SleepActivity::rendersBeforeExit() const {
       // Custom image decoders need the reader's memory released on non-PSRAM.
       return psramHeapAvailable();
     case CrossPointSettings::SLEEP_SCREEN_MODE::COZY_COVER:
+      // Cozy Cover draws from Flash PROGMEM assets and optional lightweight cached covers,
+      // so it is safe and instant to render before reader exit without waiting for I/O flush.
+      return true;
     case CrossPointSettings::SLEEP_SCREEN_MODE::COVER:
-    case CrossPointSettings::SLEEP_SCREEN_MODE::COVER_CUSTOM: {
+    case CrossPointSettings::SLEEP_SCREEN_MODE::COVER_CUSTOM:
+    case CrossPointSettings::SLEEP_SCREEN_MODE::COVER_OVERLAY: {
       if (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_CUSTOM &&
           !APP_STATE.lastSleepFromReader) {
         return psramHeapAvailable();
@@ -701,6 +708,10 @@ bool SleepActivity::rendersBeforeExit() const {
       const bool cropped = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
       return !resolveCachedCoverPath(path, cropped, bookCoverToneProfile(renderer), useOneBitBookCover()).empty();
     }
+    case CrossPointSettings::SLEEP_SCREEN_MODE::OVERLAY:
+      // Page Overlay snapshots the active BW framebuffer via storeBwBuffer() in onEnter()
+      // before outgoing reader activities flush progress/bookmarks to SD.
+      return true;
     default:
       // Stats and overlay screens need the latest persisted reader state.
       // Quick Resume keeps its existing retained-frame lifecycle.
@@ -976,6 +987,38 @@ void SleepActivity::renderCoverSleepScreen() const {
 namespace {
 void draw1BitBitmap(const GfxRenderer& renderer, const uint8_t* data, int x, int y, int w, int h) {
   if (!data) return;
+  uint8_t* fb = renderer.getFrameBuffer();
+  const auto orientation = renderer.getOrientation();
+  const int screenW = renderer.getScreenWidth();
+  const int screenH = renderer.getScreenHeight();
+
+  // Fast direct blit for full-screen portrait base image (e.g. Cozy Cover scene)
+  if (fb && orientation == GfxRenderer::Orientation::Portrait && x == 0 && y == 0 && w == screenW && h == screenH &&
+      (w % 8 == 0)) {
+    const uint16_t panelH = renderer.getDisplayHeight();
+    const uint16_t stride = renderer.getDisplayWidthBytes();
+    const int rowBytes = w / 8;
+    for (int row = 0; row < h; ++row) {
+      const uint8_t* rowData = &data[row * rowBytes];
+      const int colByte = row >> 3;
+      const uint8_t bitMask = 1 << (7 - (row & 7));
+      const uint8_t invBitMask = ~bitMask;
+      uint8_t* dst = fb + (panelH - 1) * stride + colByte;
+      for (int cb = 0; cb < rowBytes; ++cb) {
+        const uint8_t byteVal = rowData[cb];
+        for (int b = 7; b >= 0; --b) {
+          if ((byteVal >> b) & 1) {
+            *dst |= bitMask;
+          } else {
+            *dst &= invBitMask;
+          }
+          dst -= stride;
+        }
+      }
+    }
+    return;
+  }
+
   const int rowBytes = (w + 7) / 8;
   for (int row = 0; row < h; ++row) {
     const int py = y + row;
@@ -1072,73 +1115,73 @@ void SleepActivity::renderCozyCoverSleepScreen() const {
     return renderDefaultSleepScreen();
   }
 
-  // Draw base cozy scene (girl in blanket, bunny, hollow white screen)
-  renderer.clearScreen();
-  draw1BitBitmap(renderer, baseImage, 0, 0, totalW, totalH);
-
   bool coverDrawn = false;
   if (!path.empty()) {
     std::string candidatePath;
-    bool sourceBitmap = false;
     const auto toneProfile = bookCoverToneProfile(renderer);
     const bool oneBit = useOneBitBookCover();
 
-    // 1. Check custom cover resolver
-    const std::string custom = CustomCoverResolver::resolveCustomCoverBmpPath(path);
-    if (!custom.empty() && Storage.exists(custom.c_str())) {
-      candidatePath = custom;
-    }
-
-    // 2. Check cached full covers across various crop modes and tone profiles
-    if (candidatePath.empty()) {
-      for (const bool cropped : {true, false}) {
-        std::string p = resolveCachedCoverPath(path, cropped, toneProfile, oneBit, &sourceBitmap);
-        if (p.empty()) {
-          p = resolveCachedCoverPath(path, cropped, ImageToneProfile::Legacy, true, &sourceBitmap);
-        }
-        if (p.empty()) {
-          p = resolveCachedCoverPath(path, cropped, ImageToneProfile::Legacy, false, &sourceBitmap);
-        }
-        if (p.empty()) {
-          p = resolveCachedCoverPath(path, cropped, ImageToneProfile::Even, false, &sourceBitmap);
-        }
-        if (!p.empty() && Storage.exists(p.c_str())) {
+    // Fast direct lookup: check primary pre-cached book covers directly.
+    // Avoids CustomCoverResolver's 15-candidate loop and redundant iterations.
+    if (FsHelpers::hasEpubExtension(path)) {
+      const Epub epub(path, "/.crosspoint");
+      // 1. Direct 1-bit cropped cover (already pre-rendered 1-bit, highest contrast & sharpness)
+      std::string p = epub.getCoverBmpPath(true, toneProfile, oneBit);
+      if (Storage.exists(p.c_str())) {
+        candidatePath = p;
+      } else {
+        // 2. Direct uncropped 1-bit cover
+        p = epub.getCoverBmpPath(false, toneProfile, oneBit);
+        if (Storage.exists(p.c_str())) {
           candidatePath = p;
-          break;
+        } else {
+          // 3. Fallback tone profiles (Legacy/Even)
+          p = epub.getCoverBmpPath(true, ImageToneProfile::Legacy, true);
+          if (Storage.exists(p.c_str())) {
+            candidatePath = p;
+          } else {
+            p = epub.getCoverBmpPath(true, ImageToneProfile::Even, false);
+            if (Storage.exists(p.c_str())) {
+              candidatePath = p;
+            } else {
+              p = epub.getCoverBmpPath(false, ImageToneProfile::Even, false);
+              if (Storage.exists(p.c_str())) {
+                candidatePath = p;
+              }
+            }
+          }
         }
       }
-    }
 
-    // 3. Check recent book cached thumbnail
-    if (candidatePath.empty()) {
-      const RecentBook recent = recentBookForPath(path);
-      if (!recent.coverBmpPath.empty() && Storage.exists(recent.coverBmpPath.c_str())) {
-        candidatePath = recent.coverBmpPath;
+      // 4. If not found in standard cover paths, check adaptive thumbnail
+      if (candidatePath.empty()) {
+        const std::string thumb = epub.getAdaptiveThumbBmpPath(screenW, screenH);
+        if (Storage.exists(thumb.c_str())) {
+          candidatePath = thumb;
+        }
       }
+    } else if (FsHelpers::hasXtcExtension(path)) {
+      const std::string p = Xtc(path, "/.crosspoint").getCoverBmpPath();
+      if (Storage.exists(p.c_str())) candidatePath = p;
+    } else if (FsHelpers::hasTxtExtension(path) || FsHelpers::hasMarkdownExtension(path)) {
+      const std::string p = Txt(path, "/.crosspoint").getCoverBmpPath(toneProfile, nullptr, oneBit);
+      if (Storage.exists(p.c_str())) candidatePath = p;
     }
 
-    // 4. Check EPUB thumbnail path
-    if (candidatePath.empty() && FsHelpers::hasEpubExtension(path)) {
-      const std::string thumb = Epub(path, "/.crosspoint").getThumbBmpPath();
-      if (!thumb.empty() && Storage.exists(thumb.c_str())) {
-        candidatePath = thumb;
-      }
-    }
-
-    // 5. If still empty, prepare full cover
+    // 5. If missing and memory permits, prepare cover once
     if (candidatePath.empty()) {
       if (SleepCoverAssets::prepareFullCoverForPath(path, true, &renderer, toneProfile, oneBit)) {
-        cachedCoverLookup.valid = false;
-        candidatePath = resolveCachedCoverPath(path, true, toneProfile, oneBit, &sourceBitmap);
+        if (FsHelpers::hasEpubExtension(path)) {
+          const std::string p = Epub(path, "/.crosspoint").getCoverBmpPath(true, toneProfile, oneBit);
+          if (Storage.exists(p.c_str())) candidatePath = p;
+        }
       }
     }
 
     if (!candidatePath.empty()) {
       FsFile file;
       if (Storage.openFileForRead("SLP", candidatePath, file)) {
-        const bool useImageLevels = toneProfile != ImageToneProfile::Legacy;
-        Bitmap bitmap(file, true, sourceBitmap ? toneProfile : imageToneProfile(useImageLevels));
-        bitmap.setOneBitOutput(true);
+        Bitmap bitmap(file);
         if (bitmap.parseHeaders() == BmpReaderError::Ok) {
           LOG_INF("SLP", "Rendering Cozy Cover for book: %s", candidatePath.c_str());
           const int bWidth = bitmap.getWidth();
@@ -1152,15 +1195,21 @@ void SleepActivity::renderCozyCoverSleepScreen() const {
             const int drawX = screenX + (screenW - drawW) / 2;
             const int drawY = screenY + (screenH - drawH) / 2;
 
+            // Draw base cozy scene (girl in blanket, bunny, hollow white screen)
+            renderer.clearScreen();
+            draw1BitBitmap(renderer, baseImage, 0, 0, totalW, totalH);
+
             // Clear mini-screen area to pure white first
             renderer.fillRect(screenX, screenY, screenW, screenH, false);
 
-            // Resample with area-averaging and dither directly at target dimensions
-            if (drawW < bWidth || drawH < bHeight) {
-              bitmap.setDitheredOutputSize(drawW, drawH);
-            }
+            // Fast nearest-neighbor 1-bit/ordered-Bayer sampling at exact target resolution:
+            // avoids OR-accumulation darkening and reads only ~targetH rows from SD.
+            coverDrawn = renderer.drawBitmapSampled1Bit(bitmap, drawX, drawY, drawW, drawH);
 
-            coverDrawn = renderer.drawBitmap(bitmap, drawX, drawY, drawW, drawH);
+            if (coverDrawn) {
+              // Restore right thumb holding naturally on top of the screen using its contour mask
+              draw1BitMasked(renderer, thumbImage, thumbMask, thumbX, thumbY, thumbW, thumbH);
+            }
           }
         }
         file.close();
@@ -1169,18 +1218,15 @@ void SleepActivity::renderCozyCoverSleepScreen() const {
   }
 
   if (!coverDrawn) {
-    // If no book is open or cover fails to draw, draw full default Cozy Cover with Little Prince / mascot
+    // If no book cover exists or drawing failed, draw full default Cozy Cover with Little Prince / mascot
     renderer.clearScreen();
     draw1BitBitmap(renderer, defaultImage, 0, 0, totalW, totalH);
-  } else {
-    // Restore right thumb holding naturally on top of the screen using its contour mask
-    draw1BitMasked(renderer, thumbImage, thumbMask, thumbX, thumbY, thumbW, thumbH);
   }
 
 #if FREEINK_DEVICE_METALIO_EINK4
   renderer.displayBuffer(HalDisplay::FULL_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
 #else
-  renderer.displayBuffer(HalDisplay::HALF_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
 #endif
 }
 
@@ -1661,7 +1707,12 @@ void SleepActivity::renderOverlaySleepScreen(Bitmap* cover) const {
   // over the sleep image.
   const bool shouldRunGrayscalePass = shouldUseReaderPageBackground && backgroundSupportsGrayscale && !overlayDrawn &&
                                       (backgroundWasRebuilt || (overlayBackgroundBufferStored && !path.empty()));
-  renderer.displayBuffer(HalDisplay::HALF_REFRESH, !shouldRunGrayscalePass && TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+#if FREEINK_DEVICE_METALIO_EINK4
+  const auto overlayRefreshMode = HalDisplay::HALF_REFRESH;
+#else
+  const auto overlayRefreshMode = HalDisplay::FAST_REFRESH;
+#endif
+  renderer.displayBuffer(overlayRefreshMode, !shouldRunGrayscalePass && TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
 
   if (!shouldRunGrayscalePass) {
     return;

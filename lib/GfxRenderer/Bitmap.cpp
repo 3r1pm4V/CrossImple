@@ -427,3 +427,18 @@ BmpReaderError Bitmap::rewindToData() const {
 
   return BmpReaderError::Ok;
 }
+
+BmpReaderError Bitmap::readRawRow(const int fileRow, uint8_t* rowBuffer) const {
+  if (fileRow < 0 || fileRow >= height) return BmpReaderError::BadDimensions;
+  if (sourceRowsRead != fileRow) {
+    if (!file.seek(bfOffBits + static_cast<uint32_t>(fileRow) * rowBytes)) {
+      return BmpReaderError::SeekPixelDataFailed;
+    }
+    sourceRowsRead = fileRow;
+  }
+  if (file.read(rowBuffer, rowBytes) != rowBytes) {
+    return BmpReaderError::ShortReadRow;
+  }
+  ++sourceRowsRead;
+  return BmpReaderError::Ok;
+}

@@ -2208,6 +2208,72 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
   return true;
 }
 
+bool GfxRenderer::drawBitmapSampled1Bit(const Bitmap& bitmap, const int x, const int y, const int targetW,
+                                        const int targetH) const {
+  if (fontCacheManager_ && fontCacheManager_->isScanning()) return false;
+  const int bWidth = bitmap.getWidth();
+  const int bHeight = bitmap.getHeight();
+  if (bWidth <= 0 || bHeight <= 0 || targetW <= 0 || targetH <= 0) return false;
+
+  BitmapScratchLock scratchLock(*this);
+  if (!scratchLock.isLocked()) return false;
+
+  if (!ensureBitmapScratchBuffers(0, bitmap.getRowBytes())) {
+    return false;
+  }
+  uint8_t* rowBytes = bitmapScratchRowBytes_;
+
+  static constexpr uint8_t bayer4x4[4][4] = {
+      {15, 135, 45, 165},
+      {195, 75, 225, 105},
+      {60, 180, 30, 150},
+      {240, 120, 210, 90},
+  };
+
+  const int screenW = getScreenWidth();
+  const int screenH = getScreenHeight();
+  const bool topDown = bitmap.isTopDown();
+  int lastFileRow = -1;
+
+  for (int stepY = 0; stepY < targetH; ++stepY) {
+    const int fileRow = (stepY * bHeight) / targetH;
+    const int screenY = y + (topDown ? stepY : (targetH - 1 - stepY));
+    if (screenY < 0 || screenY >= screenH) {
+      continue;
+    }
+
+    if (fileRow != lastFileRow) {
+      if (bitmap.readRawRow(fileRow, rowBytes) != BmpReaderError::Ok) {
+        LOG_ERR("GFX", "Failed to read raw row %d from bitmap", fileRow);
+        return false;
+      }
+      lastFileRow = fileRow;
+    }
+
+    const uint8_t* bayerRow = bayer4x4[screenY & 3];
+    int sx = 0;
+    int sxAcc = 0;
+    for (int dx = 0; dx < targetW; ++dx) {
+      const int screenX = x + dx;
+      if (screenX >= screenW) {
+        break;
+      }
+      if (screenX >= 0) {
+        const uint8_t lum = bitmap.sampleLuminance(rowBytes, sx);
+        drawPixel(screenX, screenY, lum < bayerRow[screenX & 3]);
+      }
+      sxAcc += bWidth;
+      while (sxAcc >= targetW) {
+        sxAcc -= targetW;
+        ++sx;
+      }
+    }
+  }
+
+  preserveImagePolarity(x, y, targetW, targetH);
+  return true;
+}
+
 bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y, const int maxWidth,
                                  const int maxHeight) const {
   float scale = 1.0f;

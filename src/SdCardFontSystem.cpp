@@ -12,6 +12,13 @@
 #include <cstdio>
 #include <cstring>
 
+#if defined(ESP32) && !defined(SIMULATOR)
+#include <esp_attr.h>
+#define CROSSINK_RTC_NOINIT RTC_NOINIT_ATTR
+#else
+#define CROSSINK_RTC_NOINIT
+#endif
+
 #include "CrossPointSettings.h"
 #include "FilenameFontSystem.h"
 #if CROSSINK_SCALABLE_FONTS
@@ -21,6 +28,61 @@
 
 namespace {
 enum class FontFileSelection : uint8_t { Closest, Exact };
+
+constexpr uint32_t kRtcFontCacheMagic = 0x464F4E54;  // "FONT"
+struct RtcFontCache {
+  uint32_t magic;
+  uint8_t targetPointSize;
+  uint8_t resolvedPointSize;
+  char familyName[64];
+  char filePath[128];
+  uint32_t checksum;
+};
+CROSSINK_RTC_NOINIT RtcFontCache rtcFontCache;
+
+uint32_t computeRtcFontChecksum(const RtcFontCache& cache) {
+  uint32_t hash = 2166136261u;
+  auto mix = [&hash](const uint8_t b) {
+    hash ^= b;
+    hash *= 16777619u;
+  };
+  mix(cache.targetPointSize);
+  mix(cache.resolvedPointSize);
+  for (size_t i = 0; i < sizeof(cache.familyName) && cache.familyName[i] != '\0'; ++i) {
+    mix(static_cast<uint8_t>(cache.familyName[i]));
+  }
+  mix(0xFF);
+  for (size_t i = 0; i < sizeof(cache.filePath) && cache.filePath[i] != '\0'; ++i) {
+    mix(static_cast<uint8_t>(cache.filePath[i]));
+  }
+  return hash;
+}
+
+bool isRtcFontCacheValid(const char* familyName, const uint8_t targetPointSize) {
+  if (rtcFontCache.magic != kRtcFontCacheMagic) return false;
+  if (rtcFontCache.targetPointSize != targetPointSize) return false;
+  if (rtcFontCache.resolvedPointSize == 0 || rtcFontCache.filePath[0] == '\0') return false;
+  if (std::strncmp(rtcFontCache.familyName, familyName, sizeof(rtcFontCache.familyName)) != 0) return false;
+  return rtcFontCache.checksum == computeRtcFontChecksum(rtcFontCache);
+}
+
+void saveRtcFontCache(const char* familyName, const uint8_t targetPointSize, const uint8_t resolvedPointSize,
+                      const char* filePath) {
+  if (!familyName || !filePath || std::strlen(familyName) >= sizeof(rtcFontCache.familyName) ||
+      std::strlen(filePath) >= sizeof(rtcFontCache.filePath)) {
+    rtcFontCache.magic = 0;
+    return;
+  }
+  rtcFontCache.magic = 0;
+  rtcFontCache.targetPointSize = targetPointSize;
+  rtcFontCache.resolvedPointSize = resolvedPointSize;
+  std::strncpy(rtcFontCache.familyName, familyName, sizeof(rtcFontCache.familyName) - 1);
+  rtcFontCache.familyName[sizeof(rtcFontCache.familyName) - 1] = '\0';
+  std::strncpy(rtcFontCache.filePath, filePath, sizeof(rtcFontCache.filePath) - 1);
+  rtcFontCache.filePath[sizeof(rtcFontCache.filePath) - 1] = '\0';
+  rtcFontCache.checksum = computeRtcFontChecksum(rtcFontCache);
+  rtcFontCache.magic = kRtcFontCacheMagic;
+}
 
 // This is a cold setup path, not a render loop. The 320-byte stack footprint
 // (path and filename) replace a heap-allocated whole-font catalog
@@ -174,6 +236,19 @@ void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer) {
     return;
   }
 
+  // Fast wake path (non-PSRAM / X3): load the pre-resolved .cpfont directly from RTC RAM
+  // without scanning /fonts and /.crosspoint/fonts on SD.
+  if (!registryWasDirty && !registryLoaded_ && !psramHeapAvailable() &&
+      SETTINGS.legacySdFontSizeStep == UINT8_MAX && isRtcFontCacheValid(wantedFamily, targetPointSize)) {
+    if (manager_.loadFamilyFile(rtcFontCache.filePath, wantedFamily, rtcFontCache.resolvedPointSize, renderer)) {
+      loadedFontPointSize_ = targetPointSize;
+      fontReloadPending_ = false;
+      LOG_DBG("SDFS", "Fast-loaded SD font from RTC cache: %s", rtcFontCache.filePath);
+      return;
+    }
+    rtcFontCache.magic = 0;
+  }
+
   ensureRegistry();
   if (registry_.lastDiscoveryFailed()) {
 #if CROSSINK_SCALABLE_FONTS
@@ -242,6 +317,13 @@ void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer) {
       loadedFontPointSize_ = targetPointSize;
       fontReloadPending_ = false;
       loadedRegistryRevision_ = registry_.revision();
+      if (!family->isScalable()) {
+        if (const auto* wantedFile = family->findClosestFile(targetPointSize)) {
+          saveRtcFontCache(wantedFamily, targetPointSize, wantedFile->pointSize, wantedFile->path.c_str());
+        }
+      } else {
+        rtcFontCache.magic = 0;
+      }
       LOG_DBG("SDFS", "Loaded SD font family: %s", wantedFamily);
     } else {
       LOG_ERR("SDFS", "Failed to load SD font family: %s (preserving selection)", wantedFamily);
@@ -384,6 +466,7 @@ void SdCardFontSystem::markRegistryDirtyForPath(const char* path) {
   for (const char* root : {SdCardFontRegistry::FONTS_DIR_HIDDEN, SdCardFontRegistry::FONTS_DIR_VISIBLE}) {
     const size_t length = std::strlen(root);
     if (strncasecmp(path, root, length) == 0 && (path[length] == '/' || path[length] == '\0')) {
+      rtcFontCache.magic = 0;
       markRegistryDirty();
       return;
     }

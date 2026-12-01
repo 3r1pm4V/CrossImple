@@ -235,7 +235,7 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
 }
 
 inline SettingInfo buildSleepScreenSetting() {
-#if defined(FREEINK_DEVICE_X3) && FREEINK_DEVICE_X3
+#if defined(FREEINK_DEVICE_X3) && FREEINK_DEVICE_X3 && (!defined(COZY_COVER_HAS_X3) || !COZY_COVER_HAS_X3)
   SettingInfo s = SettingInfo::Enum(
       StrId::STR_SLEEP_SCREEN, &CrossPointSettings::sleepScreen,
       {StrId::STR_NONE_OPT, StrId::STR_DARK, StrId::STR_LIGHT, StrId::STR_CUSTOM, StrId::STR_COVER,
