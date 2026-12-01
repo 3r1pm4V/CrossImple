@@ -1,4 +1,4 @@
-## [v0.32] - 2026-11-27
+## [v0.32] - 2026-12-01
 
 ### Đã thêm & Tối ưu (Added & Improved)
 - **Đo tốc độ đọc WPM (Words/Min — Từ/phút) thay thế PPM (`BookReadingStats`, `GlobalReadingStats`, `EpubReaderActivity`)**:
@@ -7,6 +7,16 @@
 - **Hiển thị WPM trên Giao diện Thống kê (`DashboardTheme`, `BookStatsView`, `SleepActivity`)**:
   - Thay thế chỉ số **Pages/Min (PPM)** bằng **Words/Min (Từ/phút)** trên Dashboard, màn hình Reading Stats (theo từng sách & toàn bộ sách), và màn hình Sleep Reading Stats.
   - Tự động hiển thị `--` đối với sách cũ chưa có dữ liệu từ hoặc truyện tranh XTC.
+- **Tối ưu Tốc độ Sleep (Sleep Cover, Cover Overlay & Page Overlay)**:
+  - Mở rộng `rendersBeforeExit()` cho `COVER_OVERLAY` và `OVERLAY` (Page Overlay), vẽ màn hình sleep tức thì trước khi Reader ghi dữ liệu xuống thẻ SD.
+  - Chuyển làm tươi màn hình Overlay trên X3 sang `HalDisplay::FAST_REFRESH`, loại bỏ độ trễ ~1.7s của `HALF_REFRESH`.
+  - Tối ưu `CustomCoverResolver`: kiểm tra tồn tại thư mục `/.crosspoint/custom_cover` và `/custom_cover` trước khi quét danh sách ảnh ứng viên, giảm đáng kể I/O thẻ SD.
+- **Tối ưu Tốc độ Wake trên X3 (giữ Deep Sleep tiết kiệm pin)**:
+  - **RTC RAM Font Cache (`SdCardFontSystem.cpp`)**: Lưu đường dẫn và thông số font `.cpfont` vào RTC Slow Memory (`RTC_NOINIT_ATTR`) kèm checksum FNV-1a; khi Wake nạp thẳng file font không cần quét lại thư mục `/fonts` và `/.crosspoint/fonts` trên SD.
+  - **Wake `FAST_REFRESH` (`main.cpp`)**: Bật `seamlessDisplayInit` và mở khóa `allowFastInitialReaderRefresh` / `FAST_REFRESH` cho cả Home và Reader khi Wake từ Deep Sleep trên X3.
+  - **Lazy Optimizer Index (`ReaderActivity.cpp`)**: Bỏ qua quét `ensureOptimizerImageIndex()` khi Wake trực tiếp vào sách (`skipXLocations`).
+- **Bản build riêng `x3-cozy` (nhánh `custom/cozy-cover`)**:
+  - Sửa lỗi bệt đen ảnh bìa và tăng tốc render Cozy Cover bằng `GfxRenderer::drawBitmapSampled1Bit()` (lấy mẫu 1-đối-1 theo chiều tiến từ SD + ma trận Bayer 4×4, bỏ `Atkinson1BitDitherer`).
 - **Chính sách Anti-Aliasing & Hiệu năng E-Ink**:
   - Duy trì mặc định `textAntiAliasing = 0` (Auto OFF) và `fastPageTurn = 1` (Auto ON) để bảo toàn tốc độ lật trang 1-bit tức thì.
 

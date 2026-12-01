@@ -42,13 +42,16 @@ std::string resolveCustomCoverBmpPath(const std::string& bookPath, int targetWid
 
   const std::string pathWithoutExt = getPathWithoutExt(bookPath);
 
+  const bool hasDotCustomDir = Storage.exists("/.crosspoint/custom_cover");
+  const bool hasRootCustomDir = Storage.exists("/custom_cover");
+
   // 1. Direct BMP matches (Zero CPU conversion, immediate return)
-  const std::vector<std::string> bmpCandidates = {
+  std::vector<std::string> bmpCandidates = {
       pathWithoutExt + ".bmp",
       pathWithoutExt + "_cover.bmp",
-      "/.crosspoint/custom_cover/" + baseName + ".bmp",
-      "/custom_cover/" + baseName + ".bmp"
   };
+  if (hasDotCustomDir) bmpCandidates.push_back("/.crosspoint/custom_cover/" + baseName + ".bmp");
+  if (hasRootCustomDir) bmpCandidates.push_back("/custom_cover/" + baseName + ".bmp");
 
   for (const auto& candidate : bmpCandidates) {
     if (Storage.exists(candidate.c_str())) {
@@ -58,19 +61,23 @@ std::string resolveCustomCoverBmpPath(const std::string& bookPath, int targetWid
   }
 
   // 2. JPG / PNG candidates (converted once to cached thumbnail BMP)
-  const std::vector<std::string> imgCandidates = {
+  std::vector<std::string> imgCandidates = {
       pathWithoutExt + ".jpg",
       pathWithoutExt + ".jpeg",
       pathWithoutExt + ".png",
       pathWithoutExt + "_cover.jpg",
       pathWithoutExt + "_cover.png",
-      "/.crosspoint/custom_cover/" + baseName + ".jpg",
-      "/.crosspoint/custom_cover/" + baseName + ".jpeg",
-      "/.crosspoint/custom_cover/" + baseName + ".png",
-      "/custom_cover/" + baseName + ".jpg",
-      "/custom_cover/" + baseName + ".jpeg",
-      "/custom_cover/" + baseName + ".png"
   };
+  if (hasDotCustomDir) {
+    imgCandidates.push_back("/.crosspoint/custom_cover/" + baseName + ".jpg");
+    imgCandidates.push_back("/.crosspoint/custom_cover/" + baseName + ".jpeg");
+    imgCandidates.push_back("/.crosspoint/custom_cover/" + baseName + ".png");
+  }
+  if (hasRootCustomDir) {
+    imgCandidates.push_back("/custom_cover/" + baseName + ".jpg");
+    imgCandidates.push_back("/custom_cover/" + baseName + ".jpeg");
+    imgCandidates.push_back("/custom_cover/" + baseName + ".png");
+  }
 
   for (const auto& candidate : imgCandidates) {
     if (!Storage.exists(candidate.c_str())) continue;

@@ -77,7 +77,7 @@ ReaderActivity::EpubOpenResult ReaderActivity::loadEpub(const std::string& path)
   const bool loaded = epub->load(
       true, result.readerSettings.hasSafeModeOverride || result.readerSettings.readerSettings.embeddedStyle == 0,
       xLocationLoadMode, true);
-  if (loaded) epub->ensureOptimizerImageIndex();
+  if (loaded && !skipXLocations) epub->ensureOptimizerImageIndex();
   loan.end();
   if (loaded && openingFeedback.showIfPending(renderer)) allowFastInitialRefresh = false;
   // The reader applies its settings on entry; failed opens return to the original UI.

@@ -664,7 +664,8 @@ bool SleepActivity::rendersBeforeExit() const {
       // Custom image decoders need the reader's memory released on non-PSRAM.
       return psramHeapAvailable();
     case CrossPointSettings::SLEEP_SCREEN_MODE::COVER:
-    case CrossPointSettings::SLEEP_SCREEN_MODE::COVER_CUSTOM: {
+    case CrossPointSettings::SLEEP_SCREEN_MODE::COVER_CUSTOM:
+    case CrossPointSettings::SLEEP_SCREEN_MODE::COVER_OVERLAY: {
       if (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_CUSTOM &&
           !APP_STATE.lastSleepFromReader) {
         return psramHeapAvailable();
@@ -677,6 +678,10 @@ bool SleepActivity::rendersBeforeExit() const {
       const bool cropped = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
       return !resolveCachedCoverPath(path, cropped, bookCoverToneProfile(renderer), useOneBitBookCover()).empty();
     }
+    case CrossPointSettings::SLEEP_SCREEN_MODE::OVERLAY:
+      // Page Overlay snapshots the active BW framebuffer via storeBwBuffer() in onEnter()
+      // before outgoing reader activities flush progress/bookmarks to SD.
+      return true;
     default:
       // Stats and overlay screens need the latest persisted reader state.
       // Quick Resume keeps its existing retained-frame lifecycle.
@@ -1426,7 +1431,12 @@ void SleepActivity::renderOverlaySleepScreen(Bitmap* cover) const {
   // over the sleep image.
   const bool shouldRunGrayscalePass = shouldUseReaderPageBackground && backgroundSupportsGrayscale && !overlayDrawn &&
                                       (backgroundWasRebuilt || (overlayBackgroundBufferStored && !path.empty()));
-  renderer.displayBuffer(HalDisplay::HALF_REFRESH, !shouldRunGrayscalePass && TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+#if FREEINK_DEVICE_METALIO_EINK4
+  const auto overlayRefreshMode = HalDisplay::HALF_REFRESH;
+#else
+  const auto overlayRefreshMode = HalDisplay::FAST_REFRESH;
+#endif
+  renderer.displayBuffer(overlayRefreshMode, !shouldRunGrayscalePass && TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
 
   if (!shouldRunGrayscalePass) {
     return;
