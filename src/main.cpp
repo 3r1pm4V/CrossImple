@@ -112,6 +112,12 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "activities/settings/KOReaderSettingsActivity.h"
 #include "activities/settings/OtaUpdateActivity.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
+#if FREEINK_DEVICE_METALIO_EINK4
+#include <MetalioAudio.h>
+
+#include "audio/MetalioAudioPlayer.h"
+#include "audio/MetalioTtsService.h"
+#endif
 #include "components/UITheme.h"
 #include "components/icons/tablerFilledIcons.h"
 #include "fontIds.h"
@@ -786,7 +792,6 @@ bool handleGlobalPowerButtonAction(const CrossPointSettings::SHORT_PWRBTN action
     default:
       return false;
   }
-  return false;
 }
 
 bool dispatchShortcutAction(const CrossPointSettings::SHORT_PWRBTN action) {
@@ -1188,6 +1193,14 @@ void mirrorWakeShortPressToNvs() {
 
 // Enter deep sleep mode
 void enterDeepSleep(bool fromTimeout) {
+#if FREEINK_DEVICE_METALIO_EINK4
+  const bool ttsStopped = MetalioTtsService::instance().stop();
+  const bool playerStopped = MetalioAudioPlayer::instance().stop();
+  if (!ttsStopped || !playerStopped) {
+    LOG_ERR("SLP", "Audio did not stop before storage shutdown");
+    return;
+  }
+#endif
 #ifndef SIMULATOR
   gpio.stopButtonCapture();
 #endif
@@ -1205,6 +1218,7 @@ void enterDeepSleep(bool fromTimeout) {
   // Commit to sleeping before goToSleep() runs the outgoing activity's onExit():
   // a WiFi activity would otherwise silentRestart() here and reboot instead.
   deepSleepInProgress = true;
+  Frontlight.setOutputSuspended(true);
 #if !FREEINK_DEVICE_X3
   bleturner::beforeSleep(2000);
 #endif
@@ -1297,7 +1311,6 @@ void setup() {
 
   const esp_reset_reason_t rawResetReason = esp_reset_reason();
   const esp_sleep_wakeup_cause_t rawWakeupCause = esp_sleep_get_wakeup_cause();
-  constexpr bool usbSleepWake = false;
   if (libraryScanSleepToken.consume(rawResetReason == ESP_RST_DEEPSLEEP)) library::restoreLibraryIndexAfterSleep();
 
 #ifdef ENABLE_SERIAL_LOG
@@ -1364,11 +1377,11 @@ void setup() {
   gpio.setSharedConfirmPowerShortPressEmitsPower(true);
   powerManager.begin();
 
-  const auto wakeupReason = usbSleepWake ? HalGPIO::WakeupReason::PowerButton : gpio.getWakeupReason();
+  const auto wakeupReason = gpio.getWakeupReason();
 #ifndef SIMULATOR
   const int8_t nvsWakeShortPress = readWakeShortPressFromNvs();
   const bool shortPressWakes = nvsWakeShortPress == 1;
-  if (wakeupReason == HalGPIO::WakeupReason::PowerButton && !usbSleepWake &&
+  if (wakeupReason == HalGPIO::WakeupReason::PowerButton &&
       !gpio.verifyPowerButtonWakeup(shortPressWakes, CrossPointSettings::POWER_BUTTON_LONG_PRESS_MS)) {
     LOG_DBG("MAIN", "Power-button wake not held through verification, sleeping");
     powerManager.startDeepSleep(gpio);
@@ -1824,8 +1837,18 @@ void loop() {
   constexpr bool remoteActed = false;
 #endif
   static unsigned long maxLoopDuration = 0;
-  const unsigned long loopStartTime = millis();
+  const unsigned long now = millis();
+  const unsigned long loopStartTime = now;
   static unsigned long lastMemPrint = 0;
+
+#if FREEINK_DEVICE_METALIO_EINK4
+  static unsigned long lastMetalioBtPollMs = 0;
+  if (freeink::metalio::btAudioMode() == freeink::metalio::BtAudioMode::HeadsetTx &&
+      now - lastMetalioBtPollMs >= 200) {
+    lastMetalioBtPollMs = now;
+    freeink::metalio::pollBtUart();
+  }
+#endif
 
 #ifndef SIMULATOR
   // The main task owns calibration. Exclude render-task battery/clock reads
@@ -1863,16 +1886,24 @@ void loop() {
   }
 
   if (!buttonShortcutController.isQuickLocked()) {
-    halTiltSensor.update(SETTINGS.tiltPageTurn, SETTINGS.tiltPageTurnDirection, SETTINGS.orientation,
-                         activityManager.isReaderActivity());
+    static unsigned long lastTiltUpdateMs = 0;
+    if (now - lastTiltUpdateMs >= 50) {
+      lastTiltUpdateMs = now;
+      halTiltSensor.update(SETTINGS.tiltPageTurn, SETTINGS.tiltPageTurnDirection, SETTINGS.orientation,
+                           activityManager.isReaderActivity());
+    }
   }
 
-  renderer.setFadingFix(SETTINGS.fadingFix);
+  static int lastFadingFix = -1;
+  if (lastFadingFix != SETTINGS.fadingFix) {
+    lastFadingFix = SETTINGS.fadingFix;
+    renderer.setFadingFix(SETTINGS.fadingFix);
+  }
 
   // ROM logging works even when Arduino Serial reports no connected listener.
-  if ((Serial || FREEINK_LOG_TRANSPORT == FREEINK_LOG_TRANSPORT_ROM_PRINTF) && millis() - lastMemPrint >= 10000) {
+  if ((Serial || FREEINK_LOG_TRANSPORT == FREEINK_LOG_TRANSPORT_ROM_PRINTF) && now - lastMemPrint >= 10000) {
     logMemoryStats("Periodic");
-    lastMemPrint = millis();
+    lastMemPrint = now;
   }
 
   if (!buttonShortcutController.isQuickLocked() && UsbSerialFileTransfer::process(activityManager.isHomeActivity()) ==
@@ -1894,9 +1925,9 @@ void loop() {
                                  || halTiltSensor.hadActivity() || remoteActed;
 
   // Check for any user activity (button press or release) or active background work
-  static unsigned long lastActivityTime = millis();
+  static unsigned long lastActivityTime = now;
   if (userInputReceived || activityManager.preventAutoSleep()) {
-    lastActivityTime = millis();         // Reset inactivity timer
+    lastActivityTime = now;              // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
   if (userInputReceived) {
@@ -1933,7 +1964,7 @@ void loop() {
       mappedInputManager.buttonSampleTime(), gpio.isPressed(HalGPIO::BTN_UP), gpio.isPressed(HalGPIO::BTN_DOWN),
       configuredSideButtonChordAction(), touchscreenEscapeHatch, modalOwnsInput);
   if (dispatchButtonShortcut(sideButtonShortcutResult) || sideButtonShortcutResult.consumeInput) {
-    lastActivityTime = millis();
+    lastActivityTime = now;
     return;
   }
 
@@ -1947,7 +1978,7 @@ void loop() {
       mappedInputManager.buttonSampleTime(), powerPressed, chordButtonPressed, shortPowerRelease, quickLockOnShortPower,
       configuredChordAction(), modalOwnsInput);
   if (dispatchButtonShortcut(shortcutResult)) {
-    lastActivityTime = millis();
+    lastActivityTime = now;
     return;
   }
 
@@ -1956,7 +1987,7 @@ void loop() {
         powerPressed && gpio.getPowerButtonHeldTime() >= SETTINGS.getPowerButtonLongPressDuration();
     if (buttonShortcutController.tryUnlockLongPower(mappedInputManager.buttonSampleTime(), longPowerPressed)) {
       notifyQuickLockChanged();
-      lastActivityTime = millis();
+      lastActivityTime = now;
       return;
     }
     if (buttonShortcutController.tryUnlockSide(
@@ -1969,7 +2000,7 @@ void loop() {
             mappedInputManager.wasReleased(MappedInputManager::Button::Down),
             SETTINGS.sideButtonDownLong != CrossPointSettings::IGNORE, ReaderUtils::SKIP_HOLD_MS)) {
       notifyQuickLockChanged();
-      lastActivityTime = millis();
+      lastActivityTime = now;
       return;
     }
     if (buttonShortcutController.tryUnlockFront(
@@ -1982,28 +2013,27 @@ void loop() {
       mappedInputManager.suppressNextFrontRelease(MappedInputManager::Button::Left);
       mappedInputManager.suppressNextFrontRelease(MappedInputManager::Button::Right);
       notifyQuickLockChanged();
-      lastActivityTime = millis();
+      lastActivityTime = now;
       return;
     }
     if (handleX4ProHomeKeyQuickLockUnlock()) {
-      lastActivityTime = millis();
+      lastActivityTime = now;
       return;
     }
     if (activityManager.handleQuickLockUnlock(buttonShortcutController.quickLockTrigger())) {
-      lastActivityTime = millis();
+      lastActivityTime = now;
       return;
     }
     const unsigned long sleepTimeoutMs = SETTINGS.getSleepTimeoutMs();
-    if (sleepTimeoutMs > 0 && buttonShortcutController.shouldQuickLockSleep(millis(), sleepTimeoutMs)) {
+    if (sleepTimeoutMs > 0 && buttonShortcutController.shouldQuickLockSleep(now, sleepTimeoutMs)) {
       LOG_DBG("SLP", "Quick Lock timeout triggered after %lu ms", sleepTimeoutMs);
       APP_STATE.quickLockResumePending = true;
       enterDeepSleep(true);
-      // The simulator's deep sleep returns, unlike hardware. Keep its next
-      // test loop from treating the marker as a real reboot resume.
-#ifdef SIMULATOR
+      // Simulation or a Metalio audio stop timeout can return before sleeping.
+#if defined(SIMULATOR) || FREEINK_DEVICE_METALIO_EINK4
       APP_STATE.quickLockResumePending = false;
 #endif
-      lastActivityTime = millis();
+      lastActivityTime = now;
     }
     mappedInputManager.clearInjectedReleases();
     return;
@@ -2016,7 +2046,7 @@ void loop() {
 #ifdef SIMULATOR
   if (gpio.consumeSimulatorSleepRequest()) {
     enterDeepSleep();
-    lastActivityTime = millis();
+    lastActivityTime = now;
     return;
   }
 #endif
@@ -2029,13 +2059,13 @@ void loop() {
   }
 
   const unsigned long sleepTimeoutMs = SETTINGS.getSleepTimeoutMs();
-  if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
+  if (sleepTimeoutMs > 0 && now - lastActivityTime >= sleepTimeoutMs) {
     LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
     enterDeepSleep(true);
     // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
     // In the simulator, deep sleep is a no-op and returns — reset the timer so
     // the main loop does not immediately re-trigger auto-sleep.
-    lastActivityTime = millis();
+    lastActivityTime = now;
     return;
   }
 
@@ -2046,17 +2076,17 @@ void loop() {
     if (!gpio.isPressed(HalGPIO::BTN_POWER)) {
       powerButtonReleasedSinceWake = true;
     }
-  } else if (millis() >= allowSleepAt) {
+  } else if (now >= allowSleepAt) {
     const auto powerAction = getPowerButtonAction();
     if (powerAction == CrossPointSettings::SHORT_PWRBTN::QUICK_LOCK) {
       const bool longPower = gpio.getPowerButtonHeldTime() >= SETTINGS.getPowerButtonLongPressDuration();
       if (handleGlobalPowerButtonAction(powerAction,
                                         longPower ? QuickLockTrigger::LongPower : QuickLockTrigger::ShortPower)) {
-        lastActivityTime = millis();
+        lastActivityTime = now;
         return;
       }
     } else if (dispatchShortcutAction(powerAction)) {
-      lastActivityTime = millis();
+      lastActivityTime = now;
       return;
     }
 #if FREEINK_DEVICE_METALIO_EINK4
@@ -2067,7 +2097,7 @@ void loop() {
           mappedInputManager.queueDeferredHomeGesture();
         } else if (executeX4ProHomeButtonAction(SETTINGS.aiButtonAction, QuickLockTrigger::ShortPower)) {
           mappedInputManager.suppressNextFrontRelease(MappedInputManager::Button::Confirm);
-          lastActivityTime = millis();
+          lastActivityTime = now;
           return;
         }
       }
@@ -2081,7 +2111,7 @@ void loop() {
             activityManager.isHomeActivity()) {
           mappedInputManager.queueDeferredHomeGesture();
         } else if (executeX4ProHomeButtonAction(SETTINGS.pillButtonLeftAction, QuickLockTrigger::SideUpShort)) {
-          lastActivityTime = millis();
+          lastActivityTime = now;
           return;
         }
       }
@@ -2095,7 +2125,7 @@ void loop() {
             activityManager.isHomeActivity()) {
           mappedInputManager.queueDeferredHomeGesture();
         } else if (executeX4ProHomeButtonAction(SETTINGS.pillButtonRightAction, QuickLockTrigger::SideDownShort)) {
-          lastActivityTime = millis();
+          lastActivityTime = now;
           return;
         }
       }
@@ -2121,8 +2151,8 @@ void loop() {
   if (usbConnected) {
     static unsigned long lastBatteryPollTime = 0UL;
     static uint16_t lastBatteryPercent = 0xFFFF;
-    if (millis() - lastBatteryPollTime >= 60000UL) {
-      lastBatteryPollTime = millis();
+    if (now - lastBatteryPollTime >= 60000UL) {
+      lastBatteryPollTime = now;
       const uint16_t percent = powerManager.getBatteryPercentage();
       if (lastBatteryPercent != 0xFFFF && percent != lastBatteryPercent) {
         activityManager.requestUpdate();
@@ -2131,11 +2161,6 @@ void loop() {
     }
   }
 
-  // Background delivery must not hold up text entry or wait for a screen
-  // refresh after input was sampled: a stale touch-down can become a false hold.
-  if (!activityManager.isReaderActivity() && !activityManager.hasActivityNamed("KeyboardEntry")) {
-    RenderLock lock(RenderLock::Mode::Try);
-  }
   const unsigned long activityStartTime = millis();
   activityManager.loop();
 #if CROSSINK_APP_CAP_TOUCH
@@ -2187,13 +2212,13 @@ void loop() {
     powerManager.setPowerSaving(false);  // Make sure we're at full performance when skipLoopDelay is requested
     yield();                             // Give FreeRTOS a chance to run tasks, but return immediately
   } else {
-    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS) {
+    if (now - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS) {
       // If we've been inactive for a while, increase the delay to save power
       if (!pageturner::holdsCpu.load()) {
         powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
       }
 #if defined(FREEINK_DEVICE_X3) && FREEINK_DEVICE_X3 && (!defined(FREEINK_DEVICE_X4) || !FREEINK_DEVICE_X4)
-      waitForInput(millis() - lastActivityTime >= 3000 ? 100 : 50);
+      waitForInput(now - lastActivityTime >= 3000 ? 100 : 50);
 #else
       waitForInput(50);
 #endif

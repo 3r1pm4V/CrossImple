@@ -1,12 +1,12 @@
 # 🐰 CrossImple
 
 [![Release](https://img.shields.io/github/v/release/3r1pm4V/CrossImple?style=flat-square)](https://github.com/3r1pm4V/CrossImple/releases)
-[![Version](https://img.shields.io/badge/Version-v0.32-brightgreen?style=flat-square)](https://github.com/3r1pm4V/CrossImple/releases)
+[![Version](https://img.shields.io/badge/Version-v0.34-brightgreen?style=flat-square)](https://github.com/3r1pm4V/CrossImple/releases)
 [![Device](https://img.shields.io/badge/Devices-Xteink%20X3%20%7C%20X4%20Classic%20%7C%20X4%20Pro%20%7C%20Metalio%204-blue?style=flat-square)](#-thiết-bị-hỗ-trợ-supported-devices)
 [![Base](https://img.shields.io/badge/Base-CrossPoint%20v2.0.0%20%7C%20CrossInk%20v2.0.0--rc-brightgreen?style=flat-square)](https://github.com/uxjulia/CrossInk)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
-> **CrossImple** là bản firmware tối giản (*Simple*), thuần khiết và siêu tối ưu dành cho máy đọc sách E-Ink Xteink X3, X4 Classic và X4 Pro.
+> **CrossImple** là bản firmware tối giản (*Simple*), thuần khiết và siêu tối ưu dành cho máy đọc sách E-Ink **Xteink X3, X4 Classic, X4 Pro và Metalio 4**.
 > 
 > Được xây dựng trên nền tảng **[CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)** (v2.0.0) và **[CrossInk](https://github.com/uxjulia/CrossInk)** (v2.0.0-rc) kết hợp các bản vá hiệu năng và độ ổn định mới nhất từ **[CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)** (`crosspoint-reader-develop`) cùng các tinh chỉnh phần cứng từ **PaperPaw** (`paperpaw-main`), **CrossImple** loại bỏ hoàn toàn các tính năng thừa thãi (Virtual Pet, trò chơi, máy tính, ứng dụng phụ) để tập trung 100% tài nguyên phần cứng vào trải nghiệm đọc sách mượt mà, tốc độ phản hồi tức thì và tiết kiệm pin tối đa.
 
@@ -40,12 +40,15 @@
 | **Flash trực tiếp file `.bin` bất kỳ từ thẻ nhớ SD (`SdFirmwareUpdateActivity` & `FileBrowserActivity`)** | **CrossImple Custom** (Kế thừa và nâng cấp từ nhánh `CrossPet` / `CrossInk v1.6.1`) | `src/activities/settings/SdFirmwareUpdateActivity.cpp`, `src/activities/home/FileBrowserActivity.cpp` |
 | **Bộ nhận diện Bunny Reader, Đồng bộ thương hiệu `CrossImple` (Boot/Sleep/Device Name), Việt hóa & Chuẩn hóa xuất bản `.bin`** | **CrossImple Custom** (Tự phát triển) | `src/activities/boot_sleep/BootActivity.cpp`, `src/activities/boot_sleep/SleepActivity.cpp`, `src/CrossPointSettings.cpp`, `scripts/rename_firmware.py` |
 | **Home Theme Desktop (`UI_THEME::DESKTOP`), nạp Wallpaper ngẫu nhiên `/wallpaper/*.bmp` (Reservoir Sampling `O(1)` RAM), hình nền stock nhúng ROM, chế độ 1-bit / 4 mức xám & Widget Thống kê đọc sách** | **CrossImple Custom** (Tự phát triển) | `src/components/themes/desktop/DesktopTheme.cpp`, `src/components/themes/desktop/DesktopTheme.h`, `src/components/themes/desktop/DesktopStockWallpaper.h` |
+| **Đo tốc độ đọc WPM, Sleep `< 100ms` (`prepareForSleep`), nền trang lưới ô ly tràn viền & tối ưu vào/thoát EPUB + silent prefetch trên X3 không PSRAM** | **CrossImple Custom** (Tự phát triển) | `src/activities/boot_sleep/SleepActivity.cpp`, `src/activities/reader/EpubReaderActivity.cpp`, `src/activities/home/HomeActivity.cpp`, `lib/Epub/Epub.cpp` |
+| **Trình đọc sách nói ngoại tuyến (Offline TTS `vtts`/`sonic`), phát MP3/WAV & điều khiển tai nghe Bluetooth dành riêng cho Metalio E-Ink 4** | **CrossImple Custom** (Tự phát triển trên `metalio-eink4`) | `lib/vtts/`, `lib/sonic/`, `src/audio/`, `src/activities/settings/MetalioBtAudioActivity.cpp`, `src/activities/reader/EpubReaderDrawerActivity.cpp` |
+| **Tối ưu I/O & SDK (`ZipFile` tái dùng handle khi cold-index, `LibraryBuilder` tái dùng dir handle, `SdCardFont` 16KB PSRAM prewarm, nhận diện BOE 4.28" qua `VER ID`, BLE page turner)** | **[CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)** / **[Free-Ink SDK](https://github.com/Free-Ink/freeink-sdk)** | `lib/ZipFile/`, `lib/LibraryIndex/LibraryBuilder.cpp`, `lib/EpdFont/SdCardFont.cpp`, `freeink-sdk/` |
 
 ---
 
 ## 📝 Nhật ký thay đổi (Changelog)
 
-Toàn bộ lịch sử thay đổi chi tiết qua từng phiên bản (`v0.25`, `v0.24`, `v0.23`, `v0.22`, `v0.21`, `v0.20`, `v0.16`,...) được lưu tập trung tại **[CHANGELOG.md](CHANGELOG.md)**.
+Toàn bộ lịch sử thay đổi chi tiết qua từng phiên bản (`v0.34`, `v0.33`, `v0.32`, `v0.31`, `v0.30`, `v0.29`,...) được lưu tập trung tại **[CHANGELOG.md](CHANGELOG.md)**.
 
 ---
 
@@ -53,10 +56,10 @@ Toàn bộ lịch sử thay đổi chi tiết qua từng phiên bản (`v0.25`, 
 
 | Thiết bị | Vi điều khiển (MCU) | Màn hình | Điều khiển | Tên file Firmware xuất ra |
 |---|---|---|---|---|
-| **Xteink X3** | ESP32-C3 (RISC-V) | 3.97" E-Ink (792x528, ~300 PPI) | Phím cứng (4 phím mặt trước) | `crossimple_x3_v0.32.bin` |
-| **Xteink X4 Classic** | ESP32-S3R8 (Xtensa Dual-Core, 8MB PSRAM) | 4.2" E-Ink (800x480, ~220 PPI) | Phím cứng (2 phím cạnh + 4 phím trước) | `crossimple_x4-classic_v0.32.bin` |
-| **Xteink X4 Pro** | ESP32-S3R8 (Xtensa Dual-Core, 8MB PSRAM) | 4.2" E-Ink (800x480, ~220 PPI) + Đèn nền Warm/Cool | Cảm ứng (Capacitive Touch) + Home cảm ứng | `crossimple_x4-pro_v0.32.bin` |
-| **Metalio 4** | ESP32-S3R8 (Xtensa Dual-Core, 8MB PSRAM) | 4.2" E-Ink (800x480, ~220 PPI) + Đèn nền Warm/Cool | Cảm ứng + Phím Pill + Phím AI + Rung Haptics | `crossimple_metalio-eink4_v0.32.bin` |
+| **Xteink X3** | ESP32-C3 (RISC-V) | 3.97" E-Ink (792x528, ~300 PPI) | Phím cứng (4 phím mặt trước) | `crossimple_x3_v0.34.bin` |
+| **Xteink X4 Classic** | ESP32-S3R8 (Xtensa Dual-Core, 8MB PSRAM) | 4.2" E-Ink (800x480, ~220 PPI) | Phím cứng (2 phím cạnh + 4 phím trước) | `crossimple_x4-classic_v0.34.bin` |
+| **Xteink X4 Pro** | ESP32-S3R8 (Xtensa Dual-Core, 8MB PSRAM) | 4.2" E-Ink (800x480, ~220 PPI) + Đèn nền Warm/Cool | Cảm ứng (Capacitive Touch) + Home cảm ứng | `crossimple_x4-pro_v0.34.bin` |
+| **Metalio 4** | ESP32-S3R8 (Xtensa Dual-Core, 8MB PSRAM) | 4.2" E-Ink (800x480, ~220 PPI) + Đèn nền Warm/Cool | Cảm ứng + Phím Pill + Phím AI + Haptics + Audio/BT | `crossimple_metalio-eink4_v0.34.bin` |
 
 ---
 
@@ -72,10 +75,10 @@ Toàn bộ lịch sử thay đổi chi tiết qua từng phiên bản (`v0.25`, 
 
 ### Cách 1: Nâng cấp trực tiếp qua Thẻ nhớ SD (Khuyên dùng)
 1. Tải file firmware tương ứng với thiết bị của bạn từ mục [Releases](https://github.com/3r1pm4V/CrossImple/releases):
-   * Với **Xteink X3**: tải `crossimple_x3_v0.29.bin`
-   * Với **Xteink X4 Classic**: tải `crossimple_x4-classic_v0.29.bin`
-   * Với **Xteink X4 Pro**: tải `crossimple_x4-pro_v0.29.bin`
-   * Với **Metalio 4**: tải `crossimple_metalio-eink4_v0.29.bin`
+   * Với **Xteink X3**: tải `crossimple_x3_v0.34.bin`
+   * Với **Xteink X4 Classic**: tải `crossimple_x4-classic_v0.34.bin`
+   * Với **Xteink X4 Pro**: tải `crossimple_x4-pro_v0.34.bin`
+   * Với **Metalio 4**: tải `crossimple_metalio-eink4_v0.34.bin`
 2. Chép file `.bin` vào thư mục gốc của thẻ MicroSD (định dạng FAT32).
 3. Bật máy đọc sách, mở mục **Quản lý tệp (File Browser)**, chọn file `.bin` vừa chép và nhấn **Xác nhận (Confirm)**.
 4. Máy sẽ tự động kiểm tra chip ESP32, tag phần cứng, tính toàn vẹn SHA256 và tiến hành flash an toàn. Sau khi hoàn tất máy sẽ tự khởi động lại.
@@ -111,11 +114,11 @@ python scripts/build_all.py --export-bin
 # Cách 2: Chạy thủ công từng luồng riêng biệt
 # Luồng 1 — Biên dịch riêng cho Xteink X3 (ESP32-C3)
 pio run -e default
-# File xuất ra: crossimple_x3_v0.29.bin
+# File xuất ra: crossimple_x3_v0.34.bin
 
 # Luồng 2 — Biên dịch cho dòng ESP32-S3 (X4 Classic, X4 Pro, Metalio 4)
 pio run -e x4-classic -e x4-pro -e metalio-eink4
-# File xuất ra: crossimple_x4-classic_v0.29.bin, crossimple_x4-pro_v0.29.bin, crossimple_metalio-eink4_v0.29.bin
+# File xuất ra: crossimple_x4-classic_v0.34.bin, crossimple_x4-pro_v0.34.bin, crossimple_metalio-eink4_v0.34.bin
 ```
 
 ---

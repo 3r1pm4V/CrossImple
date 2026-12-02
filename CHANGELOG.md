@@ -1,4 +1,41 @@
+## [v0.34] - 2026-12-02
+
+### Đã sửa (Fixed)
+- **Tối ưu vào/thoát EPUB và prefetch chương kế tiếp (`TASK-11`)**: Chỉ vẽ feedback mở sách một lần, bỏ khởi tạo optimizer-index lặp lại và nạp hyphenation theo nhu cầu; bỏ các lượt ghi state/stats/link stack khi không đổi và tái dùng danh sách sách gần đây ở Home khi metadata khớp; trên X3/máy không PSRAM, silent prefetch chỉ thử một lần, không xóa cache font SD và khôi phục framebuffer hiện tại.
+
+## [v0.33] - 2026-12-02
+
+### Đã thêm (Added)
+- **Thanh điều khiển âm thanh trong trình đọc trên Metalio E-Ink 4**: Khi MP3 hoặc Read-Aloud đang chạy, thanh trạng thái EPUB hiển thị trạng thái phát và các nút play/pause, bài trước/sau, dừng, âm lượng, giọng đọc và đầu ra Bluetooth; chạm dòng trạng thái mở nhanh màn hình điều khiển đầy đủ. Thanh chỉ có trên `metalio-eink4` và ưu tiên xử lý chạm trước thao tác ẩn status bar.
+
+### Đã sửa (Fixed)
+- **Tối ưu vào/thoát EPUB và prefetch chương kế tiếp (`TASK-11`)**: Chỉ vẽ feedback mở sách một lần, bỏ khởi tạo hyphenation chưa cần, tránh lưu state/stats/link stack khi không đổi, tái sử dụng danh sách sách gần đây còn hợp lệ ở Home; trên X3 không PSRAM, prefetch không giải phóng cache font SD hay retry safe mode, khôi phục framebuffer và không thử lại mỗi frame nếu lần đầu thất bại. Giữ nguyên `textAntiAliasing=0`, `fastPageTurn=1`.
+- **Tối ưu vòng lặp chính, hiệu năng EPUB/SD & SDK (`TASK-07` → `TASK-10`)**:
+  - Đẩy task stack `metalio_tts`/`metalio_audio` sang PSRAM (có fallback), poll UART2 Bluetooth định kỳ trên `metalio-eink4`, cập nhật redraw `AudioPlayerActivity` khi đổi chế độ BT/tốc độ.
+  - Loại bỏ dead code & khóa render rỗng trong `main.cpp`, cache `now = millis()`, giới hạn tilt 20 Hz, chỉ cập nhật `fadingFix` khi đổi.
+  - Tái sử dụng handle ZIP EPUB khi cold-indexing, tái sử dụng directory handle khi quét thư viện SD, gộp đọc bitmap `SdCardFont` vào PSRAM 16 KB, và tắt tạm frontlight ngay khi bắt đầu sleep.
+  - Port từ `Free-Ink/freeink-sdk`: giảm Flash (`FreeInkFont`, shared icon assets, bỏ BMI270 thừa), nhận diện panel X4 Pro BOE 4.28" từ `VER ID`, và cải thiện ổn định BLE page turner.
+
 ## [v0.32] - 2026-12-01
+
+### Đã thêm (Added)
+- **Thanh điều khiển âm thanh trong trình đọc trên Metalio E-Ink 4**: Khi MP3 hoặc Read-Aloud đang chạy, thanh trạng thái EPUB hiển thị trạng thái phát và các nút play/pause, bài trước/sau, dừng, âm lượng, giọng đọc và đầu ra Bluetooth; chạm dòng trạng thái mở nhanh màn hình điều khiển đầy đủ. Thanh chỉ có trên `metalio-eink4` và ưu tiên xử lý chạm trước thao tác ẩn status bar.
+- **Trình đọc sách nói & Read-Aloud ngoại tuyến cho Metalio E-Ink 4 (`FREEINK_DEVICE_METALIO_EINK4`)**:
+  - Hỗ trợ đọc thành tiếng (TTS) ngoại tuyến bằng `lib/vtts`, `lib/sonic` và các model giọng đọc cục bộ trong `/voices/` trên thẻ SD, phát qua loa tích hợp hoặc tai nghe Bluetooth (`MetalioBtAudioActivity`).
+  - Hỗ trợ phát tệp âm thanh `.mp3` / `.wav` cục bộ từ `FileBrowserActivity` qua `AudioPlayerActivity` và `MetalioAudioPlayer`, đồng thời điều khiển phát nhạc trực tiếp trong menu vuốt xuống (`EpubReaderDrawerActivity`) khi đang đọc sách (chỉ bật cho `metalio-eink4`, không ảnh hưởng các target khác).
+
+### Đã sửa (Fixed)
+- **Tối ưu vòng lặp chính và tiết kiệm điện**: Loại bỏ nhánh wake/dead code và khóa render rỗng, dùng chung timestamp trong mỗi vòng lặp, chỉ cập nhật fading-fix khi cấu hình đổi, giới hạn kiểm tra tilt ở 20 Hz và chỉ poll UART Bluetooth trên Metalio E-Ink 4 khi đang ở chế độ phát tai nghe.
+- **Cô lập build cho các target khác (`default` ESP32-C3, simulator)**: Gating `vtts`/`sonic` và `src/audio/` chỉ biên dịch cho `metalio-eink4`.
+- **An toàn chuyển chương, luồng & bộ nhớ cho Read-Aloud / Audio**: Sửa lỗi chuyển chương khi hết trang, thoát trình đọc dừng audio, timeout ghi I2S có giới hạn, flush Sonic cuối đoạn/bài, chuyển buffer xử lý và task stack (`metalio_tts`, `metalio_audio`) sang PSRAM (có fallback internal RAM), poll UART2 Bluetooth định kỳ trong `main.cpp` (chỉ trên `metalio-eink4`), cập nhật redraw khi đổi chế độ BT/tốc độ trong `AudioPlayerActivity`, dùng `Storage`/`HalFile` có mutex và dừng audio trước khi bật USB MSC.
+- **Tối ưu hiệu năng từ upstream CrossInk / CrossPoint (`TASK-09`)**:
+  - Tái sử dụng handle file ZIP EPUB đang mở khi cold-indexing (`ZipFile`, `Epub` — từ CrossPoint PR #4619).
+  - Tái sử dụng directory handle và dữ liệu tác giả đã stage khi quét thư viện SD (`LibraryBuilder` — từ CrossPoint PR #4603).
+  - Gộp các lần đọc bitmap font SD liền kề vào buffer 16 KB PSRAM khi prewarm (`SdCardFont`, không bật anti-aliasing).
+  - Nhận diện đúng tên file font style trên thẻ SD và tắt tạm frontlight ngay khi bắt đầu vào sleep (`HalFrontlight::setOutputSuspended`).
+- **Tối ưu & sửa lỗi từ `Free-Ink/freeink-sdk` (`TASK-10`)**:
+  - Giảm dung lượng Flash nhờ dùng chung icon assets, bỏ code BMI270 không dùng, tắt các tính năng FreeType thừa và bỏ bảng Adobe Glyph List cho CFF trong `FreeInkFont`.
+  - Nhận diện panel **X4 Pro BOE 4.28"** chỉ từ `VER ID` (`XteinkDetect`) và cải thiện ổn định **BLE page turner** (chấp nhận connection parameters từ remote nhưng giữ supervision timeout của host).
 
 ### Đã thêm & Tối ưu (Added & Improved)
 - **Đo tốc độ đọc WPM (Words/Min — Từ/phút) thay thế PPM (`BookReadingStats`, `GlobalReadingStats`, `EpubReaderActivity`)**:

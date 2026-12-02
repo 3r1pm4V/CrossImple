@@ -30,6 +30,9 @@ Mọi thông tin dưới đây chỉ phản ánh đúng những gì hiện có t
 | **HTML Entities Table (`htmlEntities.cpp`)** | **Cần xác minh / bổ sung** *(chỉ ghi chú `based on https://github.com/atomic14/diy-esp32-epub-reader/...`, chưa có tệp license riêng của phần trích từ `diy-esp32-epub-reader`)* | `https://github.com/atomic14/diy-esp32-epub-reader` | `lib/Epub/Epub/htmlEntities.h`, `lib/Epub/Epub/htmlEntities.cpp` |
 | **Định dạng XTC/XTCH (`lib/Xtc`)** | Tham chiếu đặc tả kỹ thuật *(mã nguồn triển khai thuộc CrossPoint Reader dưới giấy phép MIT của repo)* | `https://gist.github.com/CrazyCoder/b125f26d6987c0620058249f59f1327d` *(theo `lib/Xtc/README` & `XtcTypes.h`)* | `lib/Xtc/README`, `lib/Xtc/Xtc/XtcTypes.h` |
 | **JSZip (`v3.10.1`, nhúng pako)** | Dual License: **MIT** hoặc **GPLv3** (`(c) 2009-2016 Stuart Knightley`; `pako` theo **MIT**) — *header trong tệp minified trỏ tới URL license upstream, chưa có tệp license rời trong repo* | `http://stuartk.com/jszip` / `https://github.com/Stuk/jszip` | `src/network/html/js/jszip.min.js`, `src/network/html/js/jszip_minJs.generated.h` |
+| **vtts (`0.13.0`)** *(chỉ biên dịch trên `metalio-eink4`)* | Apache-2.0 (`lib/vtts/LICENSE`, `lib/vtts/NOTICE`, kèm bản vá EchoPoint ghi tại `lib/vtts/README.EchoPoint.md`) | `https://github.com/tuanpmt/vtts` | `lib/vtts/` |
+| **sonic** *(chỉ biên dịch trên `metalio-eink4`)* | Apache-2.0 (`lib/sonic/LICENSE`) | `https://github.com/waywardgeek/sonic` *(theo `lib/sonic/README.md`)* | `lib/sonic/` |
+| **dr_mp3** *(chỉ biên dịch trên `metalio-eink4`)* | Public Domain / MIT-0 (`Copyright (c) David Reid`, nhúng trong header) | `https://github.com/mackron/dr_libs` | `src/audio/dr_mp3.h` |
 
 ---
 

@@ -31,6 +31,9 @@
 #include "activities/reader/EpubReaderActivity.h"
 #include "activities/settings/SettingsActivity.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
+#if FREEINK_DEVICE_METALIO_EINK4
+#include "audio/AudioPlayerActivity.h"
+#endif
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "activities/util/OptionSelectionActivity.h"
@@ -125,7 +128,11 @@ bool hasFileMetadata(const std::string& path) {
 bool isSupportedBrowserFile(std::string_view filename) {
   return FsHelpers::checkFileExtension(filename, ".bin") || FsHelpers::hasEpubExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
          FsHelpers::hasTxtExtension(filename) || FsHelpers::hasMarkdownExtension(filename) ||
-         FsHelpers::hasBmpExtension(filename) || FsHelpers::hasPngExtension(filename);
+         FsHelpers::hasBmpExtension(filename) || FsHelpers::hasPngExtension(filename)
+#if FREEINK_DEVICE_METALIO_EINK4
+         || FsHelpers::checkFileExtension(filename, ".mp3") || FsHelpers::checkFileExtension(filename, ".wav")
+#endif
+      ;
 }
 
 bool acceptCommon(const char* name, bool isDir) {
@@ -1161,6 +1168,10 @@ void FileBrowserActivity::activateSelected() {
     requestUpdate();
   } else if (FsHelpers::checkFileExtension(fullPath, ".bin")) {
     activityManager.pushActivity(std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInput, false, fullPath));
+#if FREEINK_DEVICE_METALIO_EINK4
+  } else if (FsHelpers::checkFileExtension(fullPath, ".mp3") || FsHelpers::checkFileExtension(fullPath, ".wav")) {
+    activityManager.pushActivity(std::make_unique<AudioPlayerActivity>(renderer, mappedInput, fullPath));
+#endif
   } else {
     onSelectBook(fullPath);
   }

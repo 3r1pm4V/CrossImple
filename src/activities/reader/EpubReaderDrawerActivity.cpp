@@ -1,4 +1,10 @@
 #include "EpubReaderDrawerActivity.h"
+#if FREEINK_DEVICE_METALIO_EINK4
+#include <MetalioAudio.h>
+
+#include "audio/MetalioAudioPlayer.h"
+#include "audio/MetalioTtsService.h"
+#endif
 
 #include <Epub/Page.h>
 #include <FontCacheManager.h>
@@ -1716,6 +1722,21 @@ void EpubReaderDrawerActivity::openPane(const ReaderDrawerPane pane) {
     rebuildTtfRenderingRows();
   }
 #endif
+#if FREEINK_DEVICE_METALIO_EINK4
+  if (pane == ReaderDrawerPane::Mp3Player) {
+    paneRows = {RowId::Mp3PlayPause,  RowId::Mp3Stop,      RowId::Mp3PrevTrack,  RowId::Mp3NextTrack,
+                RowId::Mp3SeekBack,   RowId::Mp3SeekForward, RowId::Mp3SeekPercent, RowId::Mp3VolumeUp,
+                RowId::Mp3VolumeDown, RowId::Mp3Output};
+    const auto& player = MetalioAudioPlayer::instance();
+    lastMp3PollMs = millis();
+    lastMp3Active = player.isActive();
+    lastMp3Paused = player.isPaused();
+    lastMp3TrackIdx = player.trackIndex();
+    lastMp3Volume = player.volume();
+    lastMp3ProgressBucket = static_cast<uint8_t>(player.progressPercent() / 5);
+    lastMp3Error = player.lastError();
+  }
+#endif
   requestUpdate();
 }
 
@@ -1968,6 +1989,75 @@ void EpubReaderDrawerActivity::activateRow(const RowId row) {
     case RowId::DisplayQr:
       action = EpubReaderMenuAction::DISPLAY_QR;
       break;
+#if FREEINK_DEVICE_METALIO_EINK4
+    case RowId::ReadAloudToggle:
+      action = EpubReaderMenuAction::READ_ALOUD_TOGGLE;
+      break;
+    case RowId::ReadAloudSettings:
+      action = EpubReaderMenuAction::READ_ALOUD_SETTINGS;
+      break;
+    case RowId::Mp3Player:
+      openPane(ReaderDrawerPane::Mp3Player);
+      return;
+    case RowId::Mp3PlayPause: {
+      auto& player = MetalioAudioPlayer::instance();
+      if (player.isActive()) {
+        if (player.isPaused()) MetalioTtsService::instance().stop();
+        player.togglePause();
+      } else if (!player.currentPath().empty()) {
+        player.playFile(player.currentPath());
+      }
+      requestUpdate();
+      return;
+    }
+    case RowId::Mp3Stop:
+      if (MetalioAudioPlayer::instance().isActive()) {
+        MetalioAudioPlayer::instance().stop();
+        requestUpdate();
+      }
+      return;
+    case RowId::Mp3PrevTrack:
+      if (MetalioAudioPlayer::instance().prevTrack()) requestUpdate();
+      return;
+    case RowId::Mp3NextTrack:
+      if (MetalioAudioPlayer::instance().nextTrack()) requestUpdate();
+      return;
+    case RowId::Mp3SeekBack:
+      if (MetalioAudioPlayer::instance().isActive()) {
+        MetalioAudioPlayer::instance().seekBySeconds(-15);
+        requestUpdate();
+      }
+      return;
+    case RowId::Mp3SeekForward:
+      if (MetalioAudioPlayer::instance().isActive()) {
+        MetalioAudioPlayer::instance().seekBySeconds(15);
+        requestUpdate();
+      }
+      return;
+    case RowId::Mp3SeekPercent: {
+      auto& player = MetalioAudioPlayer::instance();
+      if (player.isActive()) {
+        player.seekToPercent(static_cast<uint8_t>((player.progressPercent() + 10) % 100));
+        requestUpdate();
+      }
+      return;
+    }
+    case RowId::Mp3VolumeUp: {
+      auto& player = MetalioAudioPlayer::instance();
+      player.setVolume(static_cast<uint8_t>(std::min(100, static_cast<int>(player.volume()) + 10)));
+      requestUpdate();
+      return;
+    }
+    case RowId::Mp3VolumeDown: {
+      auto& player = MetalioAudioPlayer::instance();
+      player.setVolume(static_cast<uint8_t>(std::max(0, static_cast<int>(player.volume()) - 10)));
+      requestUpdate();
+      return;
+    }
+    case RowId::Mp3Output:
+      action = EpubReaderMenuAction::MP3_AUDIO_OUTPUT;
+      break;
+#endif
     case RowId::Footnotes:
       action = EpubReaderMenuAction::FOOTNOTES;
       break;
@@ -2728,6 +2818,25 @@ void EpubReaderDrawerActivity::renderPreviewWithAntiAliasing(const int previewFo
 }
 
 void EpubReaderDrawerActivity::loop() {
+#if FREEINK_DEVICE_METALIO_EINK4
+  if (state.pane == ReaderDrawerPane::Mp3Player && millis() - lastMp3PollMs >= 500) {
+    lastMp3PollMs = millis();
+    const auto& player = MetalioAudioPlayer::instance();
+    const uint8_t progressBucket = static_cast<uint8_t>(player.progressPercent() / 5);
+    const std::string err = player.lastError();
+    if (player.isActive() != lastMp3Active || player.isPaused() != lastMp3Paused ||
+        player.trackIndex() != lastMp3TrackIdx || player.volume() != lastMp3Volume ||
+        progressBucket != lastMp3ProgressBucket || err != lastMp3Error) {
+      lastMp3Active = player.isActive();
+      lastMp3Paused = player.isPaused();
+      lastMp3TrackIdx = player.trackIndex();
+      lastMp3Volume = player.volume();
+      lastMp3ProgressBucket = progressBucket;
+      lastMp3Error = err;
+      requestUpdate();
+    }
+  }
+#endif
 #if CROSSINK_SCALABLE_FONTS
   if (ttfResetPopup.handleInput(mappedInput, [this] { requestUpdate(); })) {
     if (!ttfResetPopup.isActive()) {
@@ -3067,6 +3176,10 @@ const char* EpubReaderDrawerActivity::paneTitle() const {
 #endif
     case ReaderDrawerPane::Chapters:
       return tr(STR_SELECT_CHAPTER);
+#if FREEINK_DEVICE_METALIO_EINK4
+    case ReaderDrawerPane::Mp3Player:
+      return tr(STR_MP3_PLAYER);
+#endif
     case ReaderDrawerPane::Root:
       return "";
     default:
@@ -3125,6 +3238,36 @@ const char* EpubReaderDrawerActivity::rowLabel(const RowId row) const {
       return tr(STR_SCREENSHOT_BUTTON);
     case RowId::DisplayQr:
       return tr(STR_DISPLAY_QR);
+#if FREEINK_DEVICE_METALIO_EINK4
+    case RowId::ReadAloudToggle:
+      return MetalioTtsService::instance().isActive() ? tr(STR_STOP_READ_ALOUD) : tr(STR_READ_ALOUD);
+    case RowId::ReadAloudSettings:
+      return tr(STR_READ_ALOUD_SETTINGS);
+    case RowId::Mp3Player:
+      return tr(STR_MP3_PLAYER);
+    case RowId::Mp3PlayPause: {
+      const auto& player = MetalioAudioPlayer::instance();
+      return !player.isActive() ? tr(STR_PLAY) : (player.isPaused() ? tr(STR_RESUME) : tr(STR_PAUSE));
+    }
+    case RowId::Mp3Stop:
+      return tr(STR_STOP);
+    case RowId::Mp3PrevTrack:
+      return tr(STR_PREV_TRACK);
+    case RowId::Mp3NextTrack:
+      return tr(STR_NEXT_TRACK);
+    case RowId::Mp3SeekBack:
+      return tr(STR_SEEK_BACK);
+    case RowId::Mp3SeekForward:
+      return tr(STR_SEEK_FORWARD);
+    case RowId::Mp3SeekPercent:
+      return tr(STR_SEEK_PERCENT);
+    case RowId::Mp3VolumeUp:
+      return tr(STR_VOLUME_UP);
+    case RowId::Mp3VolumeDown:
+      return tr(STR_VOLUME_DOWN);
+    case RowId::Mp3Output:
+      return tr(STR_AUDIO_OUTPUT);
+#endif
     case RowId::Footnotes:
       return tr(STR_FOOTNOTES);
     case RowId::SaveClipping:
@@ -3265,6 +3408,73 @@ const char* EpubReaderDrawerActivity::rowValue(const RowId row, char* buffer, co
       }
       std::snprintf(buffer, bufferSize, "%us", autoPageTurnIntervalSeconds);
       return buffer;
+#if FREEINK_DEVICE_METALIO_EINK4
+    case RowId::Mp3Player: {
+      const auto& player = MetalioAudioPlayer::instance();
+      if (!player.isActive()) return nullptr;
+      const std::string title = player.currentTitle();
+      if (title.empty()) return player.isPaused() ? tr(STR_PAUSED) : tr(STR_PLAYING);
+      std::snprintf(buffer, bufferSize, "%s", title.c_str());
+      return buffer;
+    }
+    case RowId::Mp3PlayPause: {
+      const auto& player = MetalioAudioPlayer::instance();
+      const std::string err = player.lastError();
+      if (!err.empty() && !player.isActive()) {
+        std::snprintf(buffer, bufferSize, "%s", err.c_str());
+        return buffer;
+      }
+      const std::string title = player.currentTitle();
+      if (title.empty()) return tr(STR_NO_TRACK);
+      if (player.isActive()) {
+        std::snprintf(buffer, bufferSize, "%u%% %s", static_cast<unsigned>(player.progressPercent()), title.c_str());
+      } else {
+        std::snprintf(buffer, bufferSize, "%s", title.c_str());
+      }
+      return buffer;
+    }
+    case RowId::Mp3Stop: {
+      const auto& player = MetalioAudioPlayer::instance();
+      return player.isActive() ? (player.isPaused() ? tr(STR_PAUSED) : tr(STR_PLAYING)) : tr(STR_STOPPED);
+    }
+    case RowId::Mp3PrevTrack:
+    case RowId::Mp3NextTrack: {
+      const auto& player = MetalioAudioPlayer::instance();
+      if (player.trackCount() == 0) return "-";
+      std::snprintf(buffer, bufferSize, "%u/%u", static_cast<unsigned>(player.trackIndex() + 1),
+                    static_cast<unsigned>(player.trackCount()));
+      return buffer;
+    }
+    case RowId::Mp3SeekBack: {
+      const auto& player = MetalioAudioPlayer::instance();
+      if (!player.isActive()) return "-";
+      const uint32_t elapsed = player.elapsedSeconds();
+      std::snprintf(buffer, bufferSize, "%02lu:%02lu", static_cast<unsigned long>(elapsed / 60),
+                    static_cast<unsigned long>(elapsed % 60));
+      return buffer;
+    }
+    case RowId::Mp3SeekForward: {
+      const auto& player = MetalioAudioPlayer::instance();
+      const uint32_t total = player.totalSeconds();
+      if (!player.isActive() || total == 0) return "-";
+      std::snprintf(buffer, bufferSize, "%02lu:%02lu", static_cast<unsigned long>(total / 60),
+                    static_cast<unsigned long>(total % 60));
+      return buffer;
+    }
+    case RowId::Mp3SeekPercent: {
+      const auto& player = MetalioAudioPlayer::instance();
+      if (!player.isActive()) return "-";
+      std::snprintf(buffer, bufferSize, "%u%%", static_cast<unsigned>(player.progressPercent()));
+      return buffer;
+    }
+    case RowId::Mp3VolumeUp:
+    case RowId::Mp3VolumeDown:
+      std::snprintf(buffer, bufferSize, "%u%%", static_cast<unsigned>(MetalioAudioPlayer::instance().volume()));
+      return buffer;
+    case RowId::Mp3Output:
+      return freeink::metalio::btAudioMode() == freeink::metalio::BtAudioMode::HeadsetTx ? tr(STR_BT_HEADSET_OUT)
+                                                                                         : tr(STR_SPEAKER_OUT);
+#endif
     default:
       return nullptr;
   }
@@ -3299,6 +3509,18 @@ bool EpubReaderDrawerActivity::rowShowsNavigationCaret(const RowId row) const {
     case RowId::ToggleCompleted:
     case RowId::Screenshot:
     case RowId::DisplayQr:
+#if FREEINK_DEVICE_METALIO_EINK4
+    case RowId::ReadAloudToggle:
+    case RowId::Mp3PlayPause:
+    case RowId::Mp3Stop:
+    case RowId::Mp3PrevTrack:
+    case RowId::Mp3NextTrack:
+    case RowId::Mp3SeekBack:
+    case RowId::Mp3SeekForward:
+    case RowId::Mp3SeekPercent:
+    case RowId::Mp3VolumeUp:
+    case RowId::Mp3VolumeDown:
+#endif
     case RowId::SaveClipping:
     case RowId::ResetReadingPace:
     case RowId::ResetBookReaderSettings:

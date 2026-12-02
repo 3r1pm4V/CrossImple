@@ -1,4 +1,31 @@
 #include "EpubReaderActivity.h"
+#if FREEINK_DEVICE_METALIO_EINK4
+#include "activities/settings/MetalioBtAudioActivity.h"
+#include "audio/AudioPlayerActivity.h"
+#include "audio/MetalioAudioPlayer.h"
+#include "audio/MetalioTtsActivity.h"
+#include "audio/MetalioTtsService.h"
+
+namespace {
+std::string extractSectionPageText(Section* section) {
+  std::string text;
+  if (!section || section->currentPage < 0 || section->currentPage >= section->pageCount) return text;
+  auto page = section->loadPage(section->currentPage);
+  if (!page) return text;
+  for (const auto& el : page->elements) {
+    if (el->getTag() != TAG_PageLine) continue;
+    const auto& line = static_cast<const PageLine&>(*el);
+    if (!line.getBlock()) continue;
+    const auto& block = *line.getBlock();
+    for (uint16_t i = 0; i < block.wordCount(); ++i) {
+      if (!text.empty()) text += ' ';
+      text += block.wordText(i);
+    }
+  }
+  return text;
+}
+}  // namespace
+#endif
 
 #include <Arduino.h>
 #include <BidiUtils.h>
@@ -1660,19 +1687,48 @@ void EpubReaderActivity::commitReadingStatsSession() {
 }
 
 void EpubReaderActivity::finalizeReadingStatsOnExit() {
+  const BookReadingStats previousStats = stats;
+  const GlobalReadingStats previousGlobalStats = globalStats;
+  const bool hadPendingReadingTime = sessionReadingSeconds > 0 || deferredReadingStats.seconds > 0 ||
+                                     (statsTrackingActive && pageShownAtMs != 0UL && millis() - pageShownAtMs >= 2000UL);
   syncStatsTrackingState();
   commitReadingStatsSession();
   if (!epub) return;
   const uint32_t previousEstimate = stats.estimatedTimeLeftSeconds;
   refreshCachedTimeLeftEstimate();
-  if (statsTrackingActive || paceDirty || pendingStatsCommit || stats.estimatedTimeLeftSeconds != previousEstimate) {
-    if (stats.save(epub->getCachePath())) {
-      if (statsTrackingActive || pendingStatsCommit) globalStats.save();
-      const uint8_t syncBits =
-          SyncPending::STATS_BIT |
-          (pendingSyncDue.exchange(false, std::memory_order_relaxed) ? SyncPending::PROGRESS_BIT : uint8_t{0});
-      pendingSync.mark(epub->getPath(), syncBits);
-    }
+  const bool bookChanged = stats.sessionCount != previousStats.sessionCount ||
+      stats.totalReadingSeconds != previousStats.totalReadingSeconds ||
+      stats.totalPagesTurned != previousStats.totalPagesTurned || stats.isCompleted != previousStats.isCompleted ||
+      stats.avgSecondsPerForwardPage != previousStats.avgSecondsPerForwardPage ||
+      stats.paceFractionMillis != previousStats.paceFractionMillis || stats.paceSampleCount != previousStats.paceSampleCount ||
+      stats.estimatedTimeLeftSeconds != previousStats.estimatedTimeLeftSeconds ||
+      stats.startDateManual != previousStats.startDateManual || stats.finishedDateManual != previousStats.finishedDateManual ||
+      stats.startDate.year != previousStats.startDate.year || stats.startDate.month != previousStats.startDate.month ||
+      stats.startDate.day != previousStats.startDate.day || stats.finishedDate.year != previousStats.finishedDate.year ||
+      stats.finishedDate.month != previousStats.finishedDate.month || stats.finishedDate.day != previousStats.finishedDate.day ||
+      stats.timeOfDaySeconds != previousStats.timeOfDaySeconds || stats.dayOfWeekSeconds != previousStats.dayOfWeekSeconds ||
+      stats.totalWordsRead != previousStats.totalWordsRead || stats.wordReadingSeconds != previousStats.wordReadingSeconds;
+  const bool globalChanged = globalStats.totalSessions != previousGlobalStats.totalSessions ||
+      globalStats.totalReadingSeconds != previousGlobalStats.totalReadingSeconds ||
+      globalStats.totalPagesTurned != previousGlobalStats.totalPagesTurned ||
+      globalStats.completedBooks != previousGlobalStats.completedBooks ||
+      globalStats.timeOfDaySeconds != previousGlobalStats.timeOfDaySeconds ||
+      globalStats.dayOfWeekSeconds != previousGlobalStats.dayOfWeekSeconds ||
+      globalStats.readingHistoryAnchorDay != previousGlobalStats.readingHistoryAnchorDay ||
+      globalStats.readingHistoryBits != previousGlobalStats.readingHistoryBits ||
+      globalStats.longestReadingStreak != previousGlobalStats.longestReadingStreak ||
+      globalStats.totalWordsRead != previousGlobalStats.totalWordsRead ||
+      globalStats.wordReadingSeconds != previousGlobalStats.wordReadingSeconds;
+  const bool retryBookSave = paceDirty || pendingStatsCommit || stats.estimatedTimeLeftSeconds != previousEstimate;
+  if (!bookChanged && !retryBookSave && !globalChanged && !hadPendingReadingTime) return;
+  const bool bookSaved = (!bookChanged && !retryBookSave) || stats.save(epub->getCachePath());
+  const bool globalSaved = (!globalChanged && !hadPendingReadingTime) || globalStats.save();
+  if (bookSaved && globalSaved) {
+    const uint8_t syncBits = SyncPending::STATS_BIT |
+        (pendingSyncDue.exchange(false, std::memory_order_relaxed) ? SyncPending::PROGRESS_BIT : uint8_t{0});
+    pendingSync.mark(epub->getPath(), syncBits);
+    paceDirty = false;
+    pendingStatsCommit = false;
   }
 }
 
@@ -2435,15 +2491,8 @@ void EpubReaderActivity::onEnter() {
   ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
   showOpeningFeedback();
   epub->setupCacheDir();
-  {
-    GfxRenderer::FrameBufferLoan loan(renderer);
-    epub->ensureOptimizerImageIndex();
-  }
-  showOpeningFeedback();
   sdFontSystem.setSettingsPersistenceCallback(persistReaderSdFontSettingsForBook, this);
   ensureReaderSdFontLoaded(renderer);
-  HyphenationPackStore::ensureLoaded();
-  showOpeningFeedback();
   ImageBlock::clearSessionRenderFailures();
   ImageBlock::setExtractor(
       epub.get(),
@@ -2462,7 +2511,6 @@ void EpubReaderActivity::onEnter() {
 
   BOOKMARKS.loadForBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), "epub");
   CLIPPINGS.loadForBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), "epub");
-  showOpeningFeedback();
 
   uint16_t restartPageBuildSpine = UINT16_MAX;
   uint16_t restartPageBuildTarget = 0;
@@ -2592,12 +2640,15 @@ void EpubReaderActivity::onEnter() {
                                  coverState);
   }
 
-  showOpeningFeedback();
   // Trigger first update
   requestUpdate();
 }
 
 void EpubReaderActivity::onExit() {
+#if FREEINK_DEVICE_METALIO_EINK4
+  pendingTtsNextPage = false;
+  MetalioTtsService::instance().stop();
+#endif
   sdFontSystem.setSettingsPersistenceCallback(nullptr, nullptr);
   // Drop the scalable-family catalog retained during reading. The active font
   // and its PSRAM face lifetime remain managed by SdCardFontSystem.
@@ -2631,8 +2682,10 @@ void EpubReaderActivity::onExit() {
   // Reset orientation back to portrait for the rest of the UI
   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
 
-  APP_STATE.readerActivityLoadCount = 0;
-  APP_STATE.saveToFile();
+  if (APP_STATE.readerActivityLoadCount != 0) {
+    APP_STATE.readerActivityLoadCount = 0;
+    APP_STATE.saveToFile();
+  }
 
   finalizeReadingStatsOnExit();
   flushPendingSyncMark();  // before a Read-folder move below renames the entry
@@ -2643,7 +2696,7 @@ void EpubReaderActivity::onExit() {
   bookFontSystem.close();
 #endif
   section.reset();
-  if (epub && !saveLinkStack()) {
+  if (epub && linkStackDirty && !saveLinkStack()) {
     LOG_ERR("ERS", "Failed to save link return stack on exit");
   }
 
@@ -3420,6 +3473,9 @@ void EpubReaderActivity::loop() {
 
   const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput,
                                                       epub && ReaderUtils::isRtlBookLanguage(epub->getLanguage()));
+#if FREEINK_DEVICE_METALIO_EINK4
+  if (touch.tapped && handleMetalioAudioBarTap(touch.x, touch.y)) return;
+#endif
   const int bottomTapHeight =
       SETTINGS.readerStatusBar(ReaderStatusBarPosition::Bottom).hidden ? 0
       : automaticPageTurnActive
@@ -3714,6 +3770,40 @@ void EpubReaderActivity::loop() {
       return;
     }
   }
+
+#if FREEINK_DEVICE_METALIO_EINK4
+  if (pendingTtsNextPage) {
+    auto& tts = MetalioTtsService::instance();
+    if (!tts.isActive()) {
+      pendingTtsNextPage = false;
+    } else if (atEndOfBook || completionPromptQueued || activeFootnotePreview) {
+      pendingTtsNextPage = false;
+      tts.stop();
+    } else if (section && section->currentPage >= 0 && section->currentPage < section->pageCount) {
+      tts.queuePageText(extractSectionPageText(section.get()));
+      pendingTtsNextPage = false;
+    }
+  }
+
+  if (MetalioTtsService::instance().takePageFinished()) {
+    pageTurn(true, "auto");
+    const bool reachedEnd =
+        (currentSpineIndex > 0 && currentSpineIndex >= epub->getSpineItemsCount()) || completionPromptQueued ||
+        activeFootnotePreview;
+    if (reachedEnd) {
+      pendingTtsNextPage = false;
+      MetalioTtsService::instance().stop();
+      return;
+    }
+    if (section && section->currentPage >= 0 && section->currentPage < section->pageCount) {
+      MetalioTtsService::instance().queuePageText(extractSectionPageText(section.get()));
+      pendingTtsNextPage = false;
+    } else {
+      pendingTtsNextPage = true;
+    }
+    return;
+  }
+#endif
 
 #if CROSSINK_APP_CAP_TOUCH
   if (!atEndOfBook && touch.tapped && handleTouchFootnoteLink(touch.x, touch.y)) {
@@ -4246,6 +4336,42 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuAction action, const 
       });
       break;
     }
+#if FREEINK_DEVICE_METALIO_EINK4
+    case EpubReaderMenuAction::READ_ALOUD_TOGGLE:
+    case EpubReaderMenuAction::READ_ALOUD_SETTINGS: {
+      std::string pageText = extractSectionPageText(section.get());
+      if (action == EpubReaderMenuAction::READ_ALOUD_TOGGLE) {
+        auto& tts = MetalioTtsService::instance();
+        if (tts.isActive()) {
+          tts.stop();
+        } else if (!pageText.empty()) {
+          tts.start(pageText);
+        }
+        requestUpdate();
+      } else {
+        pauseReadingPaceTimer("read_aloud_settings");
+        startActivityForResult(std::make_unique<MetalioTtsActivity>(renderer, mappedInput, std::move(pageText)),
+                               [this, returnToReaderMenu](const ActivityResult&) {
+                                 if (returnToReaderMenu)
+                                   openReaderMenu();
+                                 else
+                                   requestUpdate();
+                               });
+      }
+      break;
+    }
+    case EpubReaderMenuAction::MP3_AUDIO_OUTPUT: {
+      pauseReadingPaceTimer("mp3_audio_output");
+      startActivityForResult(std::make_unique<MetalioBtAudioActivity>(renderer, mappedInput),
+                             [this, returnToReaderMenu](const ActivityResult&) {
+                               if (returnToReaderMenu)
+                                 openReaderMenu();
+                               else
+                                 requestUpdate();
+                             });
+      break;
+    }
+#endif
     case EpubReaderMenuAction::DISPLAY_QR: {
       if (section && section->currentPage >= 0 && section->currentPage < section->pageCount) {
         auto p = section->loadPage(section->currentPage);
@@ -6203,6 +6329,12 @@ bool EpubReaderActivity::isAtBookStart() const {
 }
 
 void EpubReaderActivity::pageTurn(bool isForwardTurn, const char* source) {
+#if FREEINK_DEVICE_METALIO_EINK4
+  if (source && std::strcmp(source, "auto") != 0 && (pendingTtsNextPage || MetalioTtsService::instance().isActive())) {
+    pendingTtsNextPage = false;
+    MetalioTtsService::instance().stop();
+  }
+#endif
   // Keep the chapter alive while the render task can replace it during loading.
   RenderLock lock(*this);
 #if !FREEINK_DEVICE_X3
@@ -6802,6 +6934,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         }
         if (shouldRestoreFootnoteOrigin) {
           footnoteDepth--;
+          linkStackDirty = true;
           const SavedPosition& origin = savedPositions[footnoteDepth];
           LOG_ERR("ERS", "Footnote preview build failed; restoring origin spine %d page %d", origin.spineIndex,
                   origin.pageNumber);
@@ -7225,10 +7358,15 @@ void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportW
 
   releaseGrayscaleStripScratch();
   const bool releasedSdFontCaches =
+#if defined(BOARD_HAS_PSRAM)
       releaseReaderSdFontCachesForLowMemory(renderer, "ERS", "preparing silent next-chapter indexing");
   const uint32_t minFreeForPrefetch = releasedSdFontCaches
                                           ? MemoryBudget::OPTIONAL_EPUB_PREFETCH_AFTER_SD_FONT_RELEASE_MIN_FREE
                                           : MemoryBudget::OPTIONAL_EPUB_REBUILD_MIN_FREE;
+#else
+      false;
+  const uint32_t minFreeForPrefetch = MemoryBudget::OPTIONAL_EPUB_REBUILD_MIN_FREE;
+#endif
   if (!MemoryBudget::hasHeapForOptionalEpubRebuild("ERS", "silent next-chapter indexing", nextSpineIndex,
                                                    minFreeForPrefetch,
                                                    MemoryBudget::OPTIONAL_EPUB_REBUILD_MIN_MAX_ALLOC)) {
@@ -7295,12 +7433,17 @@ void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportW
     return SectionBuildAttempt{succeeded, layoutAbortedForLowMemory};
   };
   auto beforeFallbackRetry = [&](const SectionBuildProfile& profile) {
+#if defined(BOARD_HAS_PSRAM)
     releaseReaderSdFontCachesForLowMemory(
         renderer, "ERS",
         profile.safeMode ? "silent next-chapter safe mode indexing" : "silent next-chapter fallback indexing");
+#else
+    (void)profile;
+#endif
   };
   SectionFallbackResult fallbackResult;
   const SectionBuildAttempt initialAttempt = buildWithFallback(buildProfileForRenderMode(selectedRenderMode));
+#if defined(BOARD_HAS_PSRAM)
   if (!prefetchCancelled) {
     fallbackResult = runSectionBuildFallbacks(selectedRenderMode, shouldAttemptSafeModeFallback(), buildWithFallback,
                                               beforeFallbackRetry, &initialAttempt);
@@ -7310,6 +7453,28 @@ void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportW
   }
 
   releaseReaderSdFontCachesForLowMemory(renderer, "ERS", "silent next-chapter indexing");
+#else
+  // On the no-PSRAM X3, silent prefetch is strictly opportunistic. A failed
+  // first build must not evict fonts or retry in safe mode while the user reads.
+  buildSucceeded = initialAttempt.succeeded;
+  layoutAbortedForLowMemory = initialAttempt.lowMemory;
+  if (!prefetchCancelled && !buildSucceeded) {
+    if (!restoreCurrentPageBufferAfterSilentIndex()) {
+      renderer.clearScreen(ReaderUtils::readerBackgroundColor());
+      renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2, tr(STR_PAGE_LOAD_ERROR),
+                                ReaderUtils::readerForegroundBlack(), EpdFontFamily::BOLD);
+      renderer.displayBuffer();
+    }
+    // Do not repeat a failed background attempt on every subsequent frame of
+    // this page/viewport; normal foreground chapter loading can retry later.
+    preparedNextSpineIndex = nextSpineIndex;
+    preparedNextViewportWidth = viewportWidth;
+    preparedNextViewportHeight = viewportHeight;
+    LOG_DBG("ERS", "Aborted silent next-chapter indexing on constrained heap: chapter=%d lowMemory=%d",
+            nextSpineIndex, layoutAbortedForLowMemory);
+    return;
+  }
+#endif
   // FrameBufferLoan restores the storage as a blank frame. Rebuild the visible
   // page in RAM without refreshing the panel; the panel still holds the page.
   if (!restoreCurrentPageBufferAfterSilentIndex()) {
@@ -7535,12 +7700,16 @@ bool EpubReaderActivity::saveReadingProgress() {
 }
 
 bool EpubReaderActivity::saveLinkStack() const {
-  return EpubLinkReturnState::save(epub->getCachePath(), savedPositions, footnoteDepth,
-                                   activeFootnotePreview || !pendingFootnotePreviewAnchor.empty());
+  if (!linkStackDirty) return true;
+  const bool saved = EpubLinkReturnState::save(epub->getCachePath(), savedPositions, footnoteDepth,
+                                                activeFootnotePreview || !pendingFootnotePreviewAnchor.empty());
+  if (saved) linkStackDirty = false;
+  return saved;
 }
 
 void EpubReaderActivity::loadLinkStack() {
   EpubLinkReturnState::load(epub->getCachePath(), savedPositions, footnoteDepth, epub->getSpineItemsCount());
+  linkStackDirty = footnoteDepth > 0;
 }
 
 bool EpubReaderActivity::queueProgressSave(const int spineIndex, const int currentPage, const int pageCount,
@@ -8311,7 +8480,104 @@ void EpubReaderActivity::renderStatusBar() const {
     content.autoTurnLabel = autoTurnLabel;
   }
   GUI.drawReaderStatusBar(renderer, ReaderStatusBarPosition::Bottom, content);
+#if FREEINK_DEVICE_METALIO_EINK4
+  drawMetalioAudioBar();
+#endif
 }
+
+#if FREEINK_DEVICE_METALIO_EINK4
+Rect EpubReaderActivity::metalioAudioBarRect() const {
+  int top = 0, right = 0, bottom = 0, left = 0;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  constexpr int height = 50;
+  return Rect(left, renderer.getScreenHeight() - bottom - height, renderer.getScreenWidth() - left - right, height);
+}
+
+void EpubReaderActivity::drawMetalioAudioBar() const {
+  const auto& player = MetalioAudioPlayer::instance();
+  const auto& tts = MetalioTtsService::instance();
+  const bool mp3Active = player.isActive();
+  const bool ttsActive = tts.isActive() || tts.isLoading();
+  if (!mp3Active && !ttsActive) return;
+
+  const Rect bar = metalioAudioBarRect();
+  if (bar.width <= 0) return;
+  renderer.fillRect(bar.x, bar.y, bar.width, bar.height, false);
+  renderer.drawRect(bar.x, bar.y, bar.width, bar.height, 1, true);
+
+  char status[64];
+  if (mp3Active) {
+    const std::string title = player.currentTitle();
+    snprintf(status, sizeof(status), "%s: %s %u%%", tr(STR_MP3_PLAYER), player.isPaused() ? tr(STR_PAUSED) : title.c_str(),
+             static_cast<unsigned>(player.progressPercent()));
+  } else {
+    snprintf(status, sizeof(status), "%s: %s  %.1fx", tr(STR_READ_ALOUD),
+             tts.isLoading() ? tr(STR_LOADING) : (tts.isPaused() ? tr(STR_PAUSED) : tr(STR_PLAYING)),
+             static_cast<double>(tts.speed()));
+  }
+  const std::string clipped = renderer.truncatedText(SMALL_FONT_ID, status, std::max(0, bar.width - 8));
+  renderer.drawText(SMALL_FONT_ID, bar.x + 4, bar.y + 2, clipped.c_str(), true);
+
+  const char* const MP3_LABELS[] = {"|<", ">/||", ">|", tr(STR_STOP), tr(STR_VOLUME_UP), tr(STR_AUDIO_OUTPUT)};
+  const char* const TTS_LABELS[] = {tr(STR_OPEN), ">/||", tr(STR_VOICE), tr(STR_STOP), tr(STR_VOLUME_UP),
+                                    tr(STR_AUDIO_OUTPUT)};
+  const auto& labels = mp3Active ? MP3_LABELS : TTS_LABELS;
+  const int controlsY = bar.y + 20;
+  const int cellWidth = bar.width / 6;
+  for (int i = 0; i < 6; ++i) {
+    const int x = bar.x + i * cellWidth;
+    const int w = i == 5 ? bar.x + bar.width - x : cellWidth;
+    if (i > 0) renderer.drawLine(x, controlsY, x, bar.y + bar.height - 1, true);
+    const int textWidth = renderer.getTextWidth(SMALL_FONT_ID, labels[i]);
+    renderer.drawText(SMALL_FONT_ID, x + std::max(2, (w - textWidth) / 2), controlsY + 4, labels[i], true);
+  }
+}
+
+bool EpubReaderActivity::handleMetalioAudioBarTap(const int x, const int y) {
+  auto& player = MetalioAudioPlayer::instance();
+  auto& tts = MetalioTtsService::instance();
+  const bool mp3Active = player.isActive();
+  const bool ttsActive = tts.isActive() || tts.isLoading();
+  if (!mp3Active && !ttsActive) return false;
+  const Rect bar = metalioAudioBarRect();
+  if (x < bar.x || x >= bar.x + bar.width || y < bar.y || y >= bar.y + bar.height) return false;
+
+  if (y < bar.y + 20) {
+    if (mp3Active) {
+      startActivityForResult(std::make_unique<AudioPlayerActivity>(renderer, mappedInput),
+                             [this](const ActivityResult&) { requestUpdate(); });
+    } else {
+      startActivityForResult(std::make_unique<MetalioTtsActivity>(renderer, mappedInput,
+                                                                  extractSectionPageText(section.get())),
+                             [this](const ActivityResult&) { requestUpdate(); });
+    }
+    return true;
+  }
+
+  const int cell = std::clamp(((x - bar.x) * 6) / std::max(1, bar.width), 0, 5);
+  if (mp3Active) {
+    if (cell == 0) player.prevTrack();
+    else if (cell == 1) player.togglePause();
+    else if (cell == 2) player.nextTrack();
+    else if (cell == 3) player.stop();
+    else if (cell == 4) player.setVolume(static_cast<uint8_t>((player.volume() + 10) % 110));
+    else activityManager.pushActivity(std::make_unique<MetalioBtAudioActivity>(renderer, mappedInput));
+  } else {
+    if (cell == 0) {
+      startActivityForResult(std::make_unique<MetalioTtsActivity>(renderer, mappedInput, extractSectionPageText(section.get())),
+                             [this](const ActivityResult&) { requestUpdate(); });
+      return true;
+    }
+    if (cell == 1) tts.togglePause();
+    else if (cell == 2) tts.cycleVoice();
+    else if (cell == 3) tts.stop();
+    else if (cell == 4) tts.setVolume(static_cast<uint8_t>((tts.volume() + 10) % 110));
+    else activityManager.pushActivity(std::make_unique<MetalioBtAudioActivity>(renderer, mappedInput));
+  }
+  requestUpdate();
+  return true;
+}
+#endif
 
 void EpubReaderActivity::refreshChapterGroupEstimate(const uint16_t viewportWidth, const uint16_t viewportHeight) {
   if (!epub || !section) {
@@ -8550,6 +8816,7 @@ void EpubReaderActivity::navigateToHref(const std::string& hrefStr, const bool s
   if (saveReturnPosition) {
     EpubLinkReturnState::push(savedPositions, footnoteDepth,
                               {currentSpineIndex, section ? section->currentPage : nextPageNumber});
+    linkStackDirty = true;
   }
 
   {
@@ -8572,6 +8839,7 @@ void EpubReaderActivity::restoreSavedPosition() {
   if (footnoteDepth <= 0) return;
   clearPendingManualPageTurns();
   footnoteDepth--;
+  linkStackDirty = true;
   const auto& pos = savedPositions[footnoteDepth];
 
   {
