@@ -86,6 +86,12 @@ class HomeActivity final : public Activity {
   std::array<BookReadingStats, kMaxCachedBooks> cachedBookStats{};
   std::array<float, kMaxCachedBooks> cachedBookProgress{};
   bool bookStatsCached = false;
+  std::string cachedRecentStoreTopPath;
+  std::string cachedRecentStoreTopTitle;
+  std::string cachedRecentStoreTopAuthor;
+  std::string cachedRecentStoreTopCoverPath;
+  uint8_t cachedRecentStoreTopCoverState = 0;
+  size_t cachedRecentStoreCount = 0;
 
   uint8_t* carouselFrames[kCarouselFrameCount] = {};
   bool carouselFramesReady = false;

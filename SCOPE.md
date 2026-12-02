@@ -40,7 +40,7 @@ To provide a lightweight, high-performance firmware that maximizes the potential
 
 * **Interactive Apps:** No Notepads, Calculators, or Games. This is a reader, not a PDA.
 * **Active Connectivity:** No RSS readers, News aggregators, or Web browsers. Background Wi-Fi tasks drain the battery and complicate the single-core CPU's execution.
-* **Media Playback:** No Audio players or Audiobooks.
+* **Media Playback:** No Audio players or Audiobooks, **except Metalio E-Ink 4 (`FREEINK_DEVICE_METALIO_EINK4`)**: offline playback of locally stored audio files (`.mp3`/`.wav`) and offline local-voice Read-Aloud TTS (`lib/vtts`, `lib/sonic` using local `/voices` models) through the built-in speaker or a Bluetooth headset are device-specific passive-reading exceptions. Keep these paths local-file-only. Build the Metalio audio code and its dependencies only in the Metalio E-Ink 4 firmware environments. All other targets, including ESP32-C3 default, Xteink X3/X4 variants, Sticky, and simulators, exclude the feature code, UI, settings, translations, and dependencies.
 * **Complex Annotation:** No typed out notes. These features are better suited for devices with better input capabilities and more powerful chips.
 
 ### In-scope — Technically Unsupported

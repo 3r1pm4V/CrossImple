@@ -188,6 +188,15 @@ class EpubReaderDrawerActivity final : public Activity {
   std::atomic<bool> uiReady{false};
   int visibleRows = 1;
   freeink::ui::Rect drawerHandleRect{};
+#if FREEINK_DEVICE_METALIO_EINK4
+  unsigned long lastMp3PollMs = 0;
+  bool lastMp3Active = false;
+  bool lastMp3Paused = false;
+  uint16_t lastMp3TrackIdx = 0;
+  uint8_t lastMp3Volume = 0;
+  uint8_t lastMp3ProgressBucket = 0;
+  std::string lastMp3Error;
+#endif
 
   static void drawerScreen(UiApp::ScreenType& screen, void* user);
   static void onRowEvent(const freeink::ui::ActionEvent& event, void* user);

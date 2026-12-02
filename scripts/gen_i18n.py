@@ -230,9 +230,32 @@ def format_signature(text):
 _GENERATED_FILENAMES: Set[str] = {"I18nKeys.h", "I18nStrings.h", "I18nStrings.cpp"}
 
 
+def without_metalio_blocks(source: str) -> str:
+    """Mask positive Metalio guards while keeping references in other branches."""
+    depth = 0
+    metalio_depth = None
+    lines = []
+    for line in source.splitlines(keepends=True):
+        directive = re.match(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)", line)
+        if directive:
+            kind, expression = directive.groups()
+            if kind in ("if", "ifdef", "ifndef"):
+                depth += 1
+                if metalio_depth is None and kind == "if" and expression.strip() == "FREEINK_DEVICE_METALIO_EINK4":
+                    metalio_depth = depth
+            elif kind in ("elif", "else", "endif") and depth == metalio_depth:
+                metalio_depth = None
+            if kind == "endif":
+                depth -= 1
+        if metalio_depth is None:
+            lines.append(line)
+    return "".join(lines)
+
+
 def find_used_string_keys(
     src_dirs: List[str],
     skip_filenames: Optional[Set[str]] = None,
+    include_metalio: bool = True,
 ) -> Set[str]:
     """
     Scan C/C++ source files under *src_dirs* for STR_* identifiers.
@@ -261,6 +284,8 @@ def find_used_string_keys(
                 text = f.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
+            if not include_metalio and "FREEINK_DEVICE_METALIO_EINK4" in text:
+                text = without_metalio_blocks(text)
             for m in pattern.finditer(text):
                 used.add(m.group(0))
 
@@ -859,6 +884,7 @@ def main(
     strip_unused: bool = False,
     verbose: bool = False,
     builtin_langs: Optional[str] = "en",
+    include_metalio: bool = True,
 ) -> None:
     # Default paths (relative to project root)
     default_translations_dir = "lib/I18n/translations"
@@ -899,7 +925,7 @@ def main(
         # --- Unused-string detection ---
         scan_dirs = [d for d in src_dirs if os.path.isdir(d)]
         if scan_dirs:
-            used_keys = find_used_string_keys(scan_dirs)
+            used_keys = find_used_string_keys(scan_dirs, include_metalio=include_metalio)
             unused_set = set(report_unused_keys(string_keys, used_keys))
         else:
             used_keys = set(string_keys)
@@ -1062,6 +1088,7 @@ else:
         main(
             strip_unused=True,
             builtin_langs=env.GetProjectOption("custom_i18n_builtin_langs", "en"),
+            include_metalio="-DFREEINK_DEVICE_METALIO_EINK4=1" in env.GetProjectOption("build_flags", []),
         )
         keys_path = Path("lib/I18n/I18nKeys.h")
         layout_hash = hashlib.sha256(keys_path.read_bytes()).hexdigest()[:16]

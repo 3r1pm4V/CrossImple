@@ -30,6 +30,11 @@ enum class EpubReaderMenuAction : uint8_t {
   VIEW_CLIPPINGS,
   STATUS_BAR_SETTINGS,
   RESET_BOOK_READER_SETTINGS,
+#if FREEINK_DEVICE_METALIO_EINK4
+  READ_ALOUD_TOGGLE,
+  READ_ALOUD_SETTINGS,
+  MP3_AUDIO_OUTPUT,
+#endif
 };
 
 enum class ReaderDrawerTab : uint8_t { Font = 0, Layout = 1, More = 2, Location = 3, Settings = 4, Count };
@@ -56,6 +61,9 @@ enum class ReaderDrawerPane : uint8_t {
   EnumOptions,
   TtfRendering,
   CharacterSpacing,
+#if FREEINK_DEVICE_METALIO_EINK4
+  Mp3Player,
+#endif
 };
 
 enum class ReaderButtonSliderInput : uint8_t { Next, Previous, Confirm, Back };
@@ -112,6 +120,21 @@ enum class ReaderDrawerCatalogItem : uint8_t {
   ViewBookmarks,
   Screenshot,
   DisplayQr,
+#if FREEINK_DEVICE_METALIO_EINK4
+  ReadAloudToggle,
+  ReadAloudSettings,
+  Mp3Player,
+  Mp3PlayPause,
+  Mp3Stop,
+  Mp3PrevTrack,
+  Mp3NextTrack,
+  Mp3SeekBack,
+  Mp3SeekForward,
+  Mp3SeekPercent,
+  Mp3VolumeUp,
+  Mp3VolumeDown,
+  Mp3Output,
+#endif
   Footnotes,
   SaveClipping,
   ViewClippings,
@@ -207,6 +230,11 @@ constexpr ReaderDrawerCatalog makeReaderDrawerCatalog(const ReaderDrawerAvailabi
   }
   location.add(ReaderDrawerCatalogItem::Screenshot);
   location.add(ReaderDrawerCatalogItem::DisplayQr);
+#if FREEINK_DEVICE_METALIO_EINK4
+  location.add(ReaderDrawerCatalogItem::ReadAloudToggle);
+  location.add(ReaderDrawerCatalogItem::ReadAloudSettings);
+  location.add(ReaderDrawerCatalogItem::Mp3Player);
+#endif
 
   auto& settings = catalog[static_cast<size_t>(ReaderDrawerTab::Settings)];
   settings.add(ReaderDrawerCatalogItem::StatusBar);

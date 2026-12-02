@@ -854,7 +854,30 @@ void HomeActivity::onEnter() {
       coverGridUi ? CoverGridHomeUi::MAX_BOOKS
                   : std::min(kMaxCachedBooks, std::max(metrics.homeRecentBooksCount, HOME_BOOK_SWAP_RECENT_COUNT));
   RECENT_BOOKS.ensureLoaded();
-  loadRecentBooks(recentBooksToLoad);
+  const auto& storedRecentBooks = RECENT_BOOKS.getBooks();
+  const std::string recentStoreTopPath = storedRecentBooks.empty() ? std::string{} : storedRecentBooks.front().path;
+  const std::string recentStoreTopTitle = storedRecentBooks.empty() ? std::string{} : storedRecentBooks.front().title;
+  const std::string recentStoreTopAuthor = storedRecentBooks.empty() ? std::string{} : storedRecentBooks.front().author;
+  const std::string recentStoreTopCoverPath =
+      storedRecentBooks.empty() ? std::string{} : storedRecentBooks.front().coverBmpPath;
+  const uint8_t recentStoreTopCoverState = storedRecentBooks.empty()
+                                               ? 0
+                                               : static_cast<uint8_t>(storedRecentBooks.front().coverState);
+  const bool recentCacheMatches = recentsLoaded && cachedRecentStoreTopPath == recentStoreTopPath &&
+                                  cachedRecentStoreTopTitle == recentStoreTopTitle &&
+                                  cachedRecentStoreTopAuthor == recentStoreTopAuthor &&
+                                  cachedRecentStoreTopCoverPath == recentStoreTopCoverPath &&
+                                  cachedRecentStoreTopCoverState == recentStoreTopCoverState &&
+                                  cachedRecentStoreCount == storedRecentBooks.size();
+  if (!recentCacheMatches) {
+    loadRecentBooks(recentBooksToLoad);
+    cachedRecentStoreTopPath = recentStoreTopPath;
+    cachedRecentStoreTopTitle = recentStoreTopTitle;
+    cachedRecentStoreTopAuthor = recentStoreTopAuthor;
+    cachedRecentStoreTopCoverPath = recentStoreTopCoverPath;
+    cachedRecentStoreTopCoverState = recentStoreTopCoverState;
+    cachedRecentStoreCount = storedRecentBooks.size();
+  }
   gridHasContinueReading = !recentBooks.empty();
 
   const auto selectInitialBook = [this, &metrics](const std::string& path) {

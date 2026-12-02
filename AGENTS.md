@@ -5,6 +5,15 @@ This is the canonical repo instruction file (derived from upstream CrossPoint Re
 
 Project: Open-source e-reader firmware for ESP32-C3 and ESP32-S3 devices.
 
+## Device & Worktree Boundary (Read First)
+
+Do **not** confuse **Metalio E-Ink 4** with **Metalio E-Ink 4 Plus** — they live in different git trees with different chips and build systems:
+
+| Product | Directory / Branch | Chip | Build System & Rules |
+| --- | --- | --- | --- |
+| **Metalio E-Ink 4** (`metalio-eink4`) | Repo root `Crossimple/` | **ESP32-S3** (plus C3/S3 Xteink & Sticky targets) | **PlatformIO** (`pio run -e metalio-eink4`), `freeink-sdk/`, `tr(STR_*)`, `SCOPE.md`, this `AGENTS.md`. |
+| **Metalio E-Ink 4 Plus** (`metalio47`) | Nested worktree `metalio4plus/` (branch `metalio4plus`) | **ESP32-S31** | **ESP-IDF v6.1** (`tools/build_firmware.py --board metalio47`). **Read `metalio4plus/AGENTS.md` first**; never apply PlatformIO, `freeink-sdk`, `tr(STR_*)`, or `SCOPE.md` rules there. |
+
 ## Architecture And Fast Navigation
 
 Start narrow. Read the named entry point and its direct collaborators before
@@ -211,3 +220,10 @@ When new features are added or issues are fixed, make sure to add an entry to `C
 - Removed - for now removed features.
 - Fixed - for any bug fixes.
 - Security - in case of vulnerabilities.
+
+## Multi-CLI Coordination Protocol (`PLAN.md`)
+
+- Before starting any work, every CLI agent (**OpenCode**, **Codex**, **Antigravity**, etc.) must read `PLAN.md` at the repository root and only claim tasks in `[ ]` state.
+- When starting a task, immediately update its checkbox in `PLAN.md` to `[/]` with the active CLI name (for example: `[/] (Codex)` or `[/] (OpenCode)`). Do **not** modify any files listed under the file scope of a task currently held (`[/]`) by another CLI.
+- Before marking a task complete, run the relevant build/test/verification checks for that task's scope.
+- Once verified, update the task status in `PLAN.md` to `[x]` and add a brief note directly below the task listing the files created or modified.

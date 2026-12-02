@@ -15,6 +15,10 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "platform/UsbSerialJtagHandoff.h"
+#if FREEINK_DEVICE_METALIO_EINK4
+#include "audio/MetalioAudioPlayer.h"
+#include "audio/MetalioTtsService.h"
+#endif
 
 void UsbDriveActivity::onEnter() {
   Activity::onEnter();
@@ -37,6 +41,19 @@ void UsbDriveActivity::onEnter() {
     filenameFontSystem.suspend(renderer);
   }
 #ifndef SIMULATOR
+#if FREEINK_DEVICE_METALIO_EINK4
+  const bool ttsStopped = MetalioTtsService::instance().stop();
+  const bool playerStopped = MetalioAudioPlayer::instance().stop();
+  if (!ttsStopped || !playerStopped) {
+    LOG_ERR("USB", "Audio did not stop before USB Drive handoff");
+    preparing = false;
+    startFailed = true;
+    state = State::IoError;
+    startFailureStartedAt = millis();
+    requestUpdate();
+    return;
+  }
+#endif
   // The host can replace fonts without going through firmware file APIs.
   sdFontSystem.markRegistryDirty();
   // Invalidate while FAT is still mounted. USB writes bypass firmware hooks,
