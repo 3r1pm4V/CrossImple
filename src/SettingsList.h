@@ -239,7 +239,8 @@ inline SettingInfo buildSleepScreenSetting() {
       StrId::STR_SLEEP_SCREEN, &CrossPointSettings::sleepScreen,
       {StrId::STR_NONE_OPT, StrId::STR_DARK, StrId::STR_LIGHT, StrId::STR_CUSTOM, StrId::STR_COVER,
        StrId::STR_COVER_CUSTOM, StrId::STR_COVER_TRANSPARENT, StrId::STR_PAGE_OVERLAY, StrId::STR_READING_STATS,
-       StrId::STR_THEME_MINIMAL, StrId::STR_THEME_MINIMAL_STATS, StrId::STR_THEME_DASHBOARD, StrId::STR_QUICK_RESUME},
+       StrId::STR_THEME_MINIMAL, StrId::STR_THEME_MINIMAL_STATS, StrId::STR_THEME_DASHBOARD, StrId::STR_QUICK_RESUME,
+       StrId::STR_SLEEP_COLLAGE},
       "sleepScreen", StrId::STR_CAT_DISPLAY);
   s.withEnumRawValues({
       static_cast<uint8_t>(CrossPointSettings::BLANK),
@@ -255,6 +256,7 @@ inline SettingInfo buildSleepScreenSetting() {
       static_cast<uint8_t>(CrossPointSettings::MINIMAL_STATS_SLEEP),
       static_cast<uint8_t>(CrossPointSettings::DASHBOARD_SLEEP),
       static_cast<uint8_t>(CrossPointSettings::QUICK_RESUME),
+      static_cast<uint8_t>(CrossPointSettings::COLLAGE_SLEEP),
   });
   return s;
 }
@@ -581,9 +583,10 @@ inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* regist
   if (!BoardConfig::isMetalioEInk4()) {
     v.erase(std::remove_if(v.begin(), v.end(),
                            [](const SettingInfo& s) {
-                             return s.nameId == StrId::STR_PILL_BUTTON_LEFT ||
-                                    s.nameId == StrId::STR_PILL_BUTTON_RIGHT ||
-                                    s.nameId == StrId::STR_AI_BUTTON;
+                             return settingKeyIs(s, "sideButtonLayout") ||
+                                    settingKeyIs(s, "longPressButtonBehavior") ||
+                                    s.nameId == StrId::STR_PILL_BUTTON_LEFT ||
+                                    s.nameId == StrId::STR_PILL_BUTTON_RIGHT;
                            }),
             v.end());
   }
@@ -829,16 +832,34 @@ inline std::vector<SettingInfo> buildControlsSettingsParentList(const std::vecto
 #else
   const bool isMetalio = false;
 #endif
-  const bool hasPillLeft = isMetalio && hasSettingByName(allSettings, StrId::STR_PILL_BUTTON_LEFT);
-  const bool hasPillRight = isMetalio && hasSettingByName(allSettings, StrId::STR_PILL_BUTTON_RIGHT);
-  const bool hasAiButton = isMetalio && hasSettingByName(allSettings, StrId::STR_AI_BUTTON);
+  if (isMetalio) {
+    const bool hasPillLeft = hasSettingByName(allSettings, StrId::STR_PILL_BUTTON_LEFT);
+    const bool hasPillRight = hasSettingByName(allSettings, StrId::STR_PILL_BUTTON_RIGHT);
+    std::vector<SettingInfo> settings;
+    settings.reserve(2 + (hasHomeKey ? 1u : 0u) + (hasPillLeft ? 1u : 0u) + (hasPillRight ? 1u : 0u) +
+                     (hasTapsGestures ? 1u : 0u) + (hasVibration ? 1u : 0u) + (hasHapticIntensity ? 1u : 0u) +
+                     (hasTiltPageTurnSetting ? 1u : 0u));
+    if (hasHomeKey) {
+      settings.push_back(SettingInfo::Submenu(StrId::STR_HOME_BUTTON, SettingAction::ControlsHomeButton));
+    }
+    settings.push_back(SettingInfo::Submenu(StrId::STR_POWER_BUTTON, SettingAction::ControlsPowerButton));
+    settings.push_back(SettingInfo::Submenu(StrId::STR_SIDE_BUTTONS, SettingAction::ControlsSideButtons));
+    if (hasPillLeft) addSettingByName(settings, allSettings, StrId::STR_PILL_BUTTON_LEFT);
+    if (hasPillRight) addSettingByName(settings, allSettings, StrId::STR_PILL_BUTTON_RIGHT);
+    if (hasTapsGestures) {
+      settings.push_back(SettingInfo::Submenu(StrId::STR_TAPS_AND_GESTURES, SettingAction::ControlsTapsGestures));
+    }
+    if (hasVibration) addSettingByName(settings, allSettings, StrId::STR_VIBRATION);
+    if (hasHapticIntensity) addSettingByName(settings, allSettings, StrId::STR_HAPTIC_INTENSITY);
+    if (hasTiltPageTurnSetting) addSettingByName(settings, allSettings, StrId::STR_TILT_PAGE_TURN);
+    return settings;
+  }
 
   std::vector<SettingInfo> settings;
   settings.reserve(3 + (hasHomeKey ? 1u : 0u) + (hasFrontButtons ? 2u : 0u) +
                    (hasTiltPageTurnSetting ? 1u : 0u) + (hasTiltPageTurnDirectionSetting ? 1u : 0u) +
                    (hasTiltNextPageOnlySetting ? 1u : 0u) + (hasTapsGestures ? 1u : 0u) +
-                   (hasVibration ? 1u : 0u) + (hasHapticIntensity ? 1u : 0u) +
-                   (hasPillLeft ? 1u : 0u) + (hasPillRight ? 1u : 0u) + (hasAiButton ? 1u : 0u));
+                   (hasVibration ? 1u : 0u) + (hasHapticIntensity ? 1u : 0u));
   if (hasHomeKey) {
     settings.push_back(SettingInfo::Submenu(StrId::STR_HOME_BUTTON, SettingAction::ControlsHomeButton));
   }
@@ -849,9 +870,6 @@ inline std::vector<SettingInfo> buildControlsSettingsParentList(const std::vecto
     settings.push_back(SettingInfo::Submenu(StrId::STR_FRONT_BUTTONS, SettingAction::ControlsFrontButtons));
   }
   settings.push_back(SettingInfo::Submenu(StrId::STR_SIDE_BUTTONS, SettingAction::ControlsSideButtons));
-  if (hasPillLeft) addSettingByName(settings, allSettings, StrId::STR_PILL_BUTTON_LEFT);
-  if (hasPillRight) addSettingByName(settings, allSettings, StrId::STR_PILL_BUTTON_RIGHT);
-  if (hasAiButton) addSettingByName(settings, allSettings, StrId::STR_AI_BUTTON);
   settings.push_back(SettingInfo::Action(StrId::STR_QUICK_ACTIONS, SettingAction::QuickActions));
   if (hasTapsGestures) {
     settings.push_back(SettingInfo::Submenu(StrId::STR_TAPS_AND_GESTURES, SettingAction::ControlsTapsGestures));
@@ -865,6 +883,15 @@ inline std::vector<SettingInfo> buildControlsSettingsParentList(const std::vecto
 
 inline std::vector<SettingInfo> buildControlsTapsGesturesSettingsList(const std::vector<SettingInfo>& allSettings) {
   std::vector<SettingInfo> settings;
+#if FREEINK_DEVICE_METALIO_EINK4
+  if (BoardConfig::isMetalioEInk4()) {
+    settings.reserve(3);
+    addSettingByName(settings, allSettings, StrId::STR_NEXT_PAGE);
+    addSettingByName(settings, allSettings, StrId::STR_PREV_PAGE);
+    addSettingByName(settings, allSettings, StrId::STR_TAP_HIDE_STATUS_BAR);
+    return settings;
+  }
+#endif
   const bool hasPinch = hasSettingByName(allSettings, StrId::STR_PINCH_FONT_RESIZE);
   const bool hasRotation = hasSettingByName(allSettings, StrId::STR_TWO_FINGER_ROTATION);
   const bool hasTwoFingerSwipe = hasSettingByName(allSettings, StrId::STR_TWO_FINGER_SWIPE_UP);
@@ -910,6 +937,15 @@ inline std::vector<SettingInfo> buildControlsEdgeGestureSettingsList(const std::
 
 inline std::vector<SettingInfo> buildControlsHomeButtonSettingsList(const std::vector<SettingInfo>& allSettings) {
   std::vector<SettingInfo> settings;
+#if FREEINK_DEVICE_METALIO_EINK4
+  if (BoardConfig::isMetalioEInk4()) {
+    settings.reserve(3);
+    addSettingByName(settings, allSettings, StrId::STR_HOME_BUTTON_TAP);
+    addSettingByName(settings, allSettings, StrId::STR_HOME_BUTTON_DOUBLE_TAP);
+    addSettingByKey(settings, allSettings, "homeButtonLongPressAction");
+    return settings;
+  }
+#endif
   settings.reserve(4);
   addSettingByName(settings, allSettings, StrId::STR_IN_READER);
   addSettingByName(settings, allSettings, StrId::STR_HOME_BUTTON_TAP);
@@ -929,6 +965,9 @@ inline std::vector<SettingInfo> buildControlsPowerSettingsList(const std::vector
       SETTINGS.longPressBackAction == CrossPointSettings::LONG_PRESS_MENU_ACTION::LONG_MENU_FOOTNOTES) {
     addSettingByName(settings, allSettings, StrId::STR_PWR_BTN_FOOTNOTE_BACK);
   }
+#if FREEINK_DEVICE_METALIO_EINK4
+  if (BoardConfig::isMetalioEInk4()) return settings;
+#endif
   addSettingByName(settings, allSettings, StrId::STR_POWER_BUTTON_CHORD);
   return settings;
 }
@@ -949,6 +988,15 @@ inline std::vector<SettingInfo> buildControlsFrontButtonSettingsList(const std::
 
 inline std::vector<SettingInfo> buildControlsSideButtonSettingsList(const std::vector<SettingInfo>& allSettings) {
   std::vector<SettingInfo> settings;
+#if FREEINK_DEVICE_METALIO_EINK4
+  if (BoardConfig::isMetalioEInk4()) {
+    settings.reserve(3);
+    addSettingByKey(settings, allSettings, "sideButtonLayout");
+    addSettingByKey(settings, allSettings, "sideButtonOrientationAware");
+    addSettingByKey(settings, allSettings, "longPressButtonBehavior");
+    return settings;
+  }
+#endif
   const bool hasChord = hasSideButtonChordSetting(allSettings);
   settings.reserve(8 + (hasChord ? 1u : 0u));
   addSettingByKey(settings, allSettings, "sideButtonOrientationAware");

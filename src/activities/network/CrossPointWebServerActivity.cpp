@@ -408,7 +408,7 @@ void CrossPointWebServerActivity::exitToOrigin() {
       Storage.exists(APP_STATE.openEpubPath.c_str())) {
     returnBookPath = APP_STATE.openEpubPath;
   }
-  activityManager.goToReader(returnBookPath, true);
+  activityManager.goToReader(returnBookPath, true, BoardConfig::isMetalioEInk4());
 }
 
 void CrossPointWebServerActivity::stopWebServer() {

@@ -1,21 +1,23 @@
 #pragma once
 
+#include <BoardConfig.h>
 #include <HalDisplay.h>
 #include <HalGPIO.h>
 
 #include <cstdint>
 
 // Network workflows replace large parts of the screen as their state changes.
-// X4-class panels use a single-pass clean refresh for those transitions;
-// repeated renders within the same state (progress, signal strength, selection)
-// remain fast.
+// X3 and Metalio use fast refresh throughout. Other boards use a clean
+// refresh on state changes and fast refresh for repeated renders.
 class ScreenTransitionRefresh {
  public:
   HalDisplay::RefreshMode modeFor(const uint8_t screenState) {
     const bool screenChanged = !hasRendered_ || screenState != lastScreenState_;
     lastScreenState_ = screenState;
     hasRendered_ = true;
-    return screenChanged && !gpio.deviceIsX3() ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
+    return screenChanged && !gpio.deviceIsX3() && !BoardConfig::isMetalioEInk4() && !BoardConfig::isX4Classic()
+               ? HalDisplay::HALF_REFRESH
+               : HalDisplay::FAST_REFRESH;
   }
 
  private:

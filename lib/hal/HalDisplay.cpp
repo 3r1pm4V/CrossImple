@@ -28,7 +28,7 @@ HalDisplay::HalDisplay() : einkDisplay(EPD_SCLK, EPD_MOSI, EPD_CS, EPD_DC, EPD_R
 HalDisplay::~HalDisplay() {}
 
 void HalDisplay::startBegin() {
-#if !defined(SIMULATOR) && FREEINK_DEVICE_X4PRO
+#if !defined(SIMULATOR) && (FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_METALIO_EINK4)
   if (hardwareReady || beginDone) return;
   beginDone = xSemaphoreCreateBinaryStatic(&beginDoneStorage);
   // Initialization uses a temporary 6 KiB stack; it is returned before rendering.
@@ -54,6 +54,12 @@ void HalDisplay::beginHardware() {
   if (gpio.deviceIsX3()) einkDisplay.setDisplayX3();
   einkDisplay.begin();
   hardwareReady = true;
+}
+
+void HalDisplay::wakeFromLightSleep() {
+  HalSpiBus::Lock spiLock;
+  einkDisplay.wakeFromDeepSleep();
+  einkDisplay.skipInitialResync();
 }
 
 void HalDisplay::begin(bool seamless) {

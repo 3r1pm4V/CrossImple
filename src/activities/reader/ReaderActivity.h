@@ -40,6 +40,7 @@ class ReaderActivity final : public Activity {
 
   void onGoBack();
   int initialRefreshCountdown() const;
+  bool shouldSkipRecentBookUpdate(const std::string& path) const;
 
  public:
   explicit ReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string initialBookPath,

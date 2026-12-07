@@ -9,6 +9,7 @@
 #include "CrossPointState.h"
 #include "Epub.h"
 #include "EpubReaderActivity.h"
+#include "RecentBooksStore.h"
 #include "ReaderUtils.h"
 #include "Txt.h"
 #include "TxtReaderActivity.h"
@@ -34,6 +35,12 @@ int ReaderActivity::initialRefreshCountdown() const {
 
   const int refreshFrequency = SETTINGS.getRefreshFrequency();
   return refreshFrequency > 1 ? refreshFrequency : 2;
+}
+
+bool ReaderActivity::shouldSkipRecentBookUpdate(const std::string& path) const {
+  if (!allowFastInitialRefresh) return false;
+  const auto& books = RECENT_BOOKS.getBooks();
+  return !books.empty() && books.front().path == path;
 }
 
 ReaderActivity::EpubOpenResult ReaderActivity::loadEpub(const std::string& path) {
@@ -154,14 +161,9 @@ void ReaderActivity::onGoToEpubReader(std::unique_ptr<Epub> epub,
                                       EpubReaderActivity::BookReaderSettingsData readerSettings) {
   const auto epubPath = epub->getPath();
   currentBookPath = epubPath;
-  // A retained-frame fast refresh is only supplied by the direct sleep-wake
-  // route. The current book is already first in recents, so avoid loading and
-  // rewriting that store solely to record the same entry again. Adapted from
-  // Sichroteph/YACP commit 20af8aee8d3e1d560456753b08d1f52e5488621f (MIT).
-  const bool skipRecentBookUpdateOnEntry = allowFastInitialRefresh;
   activityManager.replaceActivity(std::make_unique<EpubReaderActivity>(
       renderer, mappedInput, std::move(epub), std::move(readerSettings), initialRefreshCountdown(),
-      cleanImageBaseOnEntry, skipRecentBookUpdateOnEntry, openingFeedback));
+      cleanImageBaseOnEntry, shouldSkipRecentBookUpdate(epubPath), openingFeedback));
 }
 
 void ReaderActivity::onGoToBmpViewer(const std::string& path) {
@@ -173,7 +175,8 @@ void ReaderActivity::onGoToXtcReader(std::unique_ptr<Xtc> xtc) {
   currentBookPath = xtcPath;
   openingFeedback.finish();
   activityManager.replaceActivity(std::make_unique<XtcReaderActivity>(
-      renderer, mappedInput, std::move(xtc), initialRefreshCountdown(), allowFastInitialRefresh, openingFeedback));
+      renderer, mappedInput, std::move(xtc), initialRefreshCountdown(), shouldSkipRecentBookUpdate(xtcPath),
+      openingFeedback));
 }
 
 void ReaderActivity::onGoToTxtReader(std::unique_ptr<Txt> txt) {
@@ -183,7 +186,8 @@ void ReaderActivity::onGoToTxtReader(std::unique_ptr<Txt> txt) {
     openingFeedback.finish();
   }
   activityManager.replaceActivity(std::make_unique<TxtReaderActivity>(
-      renderer, mappedInput, std::move(txt), initialRefreshCountdown(), allowFastInitialRefresh, openingFeedback));
+      renderer, mappedInput, std::move(txt), initialRefreshCountdown(), shouldSkipRecentBookUpdate(txtPath),
+      openingFeedback));
 }
 
 void ReaderActivity::onEnter() {

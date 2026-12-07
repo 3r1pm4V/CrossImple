@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "RecentBooksStore.h"
+#include "DeviceCapabilities.h"
 #include "activities/reader/BookReadingStats.h"
 #include "activities/reader/GlobalReadingStats.h"
 #include "activities/reader/ReadingStatsUtils.h"
@@ -639,7 +640,7 @@ Rect MinimalTheme::buttonMenuPanelRect(const GfxRenderer& renderer, const int bu
 
 void MinimalTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                    const char* btn4, const bool allowInvertedText) const {
-  if (gpio.hasTouch()) {
+  if (!deviceUsesFrontButtonHints(gpio)) {
     homeButtonHintSelection = -1;
     return;
   }
@@ -650,12 +651,17 @@ void MinimalTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, cons
 
   const int pageHeight = renderer.getScreenHeight();
   const int screenWidth = renderer.getScreenWidth();
+#if FREEINK_DEVICE_METALIO_EINK4
+  constexpr int buttonWidth = 106;
+  constexpr int x4ButtonPositions[] = {16, 130, 244, 358};
+#else
   constexpr int buttonWidth = 80;
+  constexpr int x4ButtonPositions[] = {58, 146, 254, 342};
+#endif
   constexpr int smallButtonHeight = 15;
   constexpr int buttonHeight = MinimalMetrics::values.buttonHintsHeight;
   const int buttonY = MinimalMetrics::values.buttonHintsHeight + UITheme::getButtonHintsBottomInset(renderer);
   constexpr int textYOffset = 7;
-  constexpr int x4ButtonPositions[] = {58, 146, 254, 342};
   constexpr int x3ButtonPositions[] = {65, 157, 291, 383};
   const int* buttonPositions = screenWidth > 500 ? x3ButtonPositions : x4ButtonPositions;
   const char* labels[] = {btn1, btn2, btn3, btn4};
@@ -666,7 +672,15 @@ void MinimalTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, cons
     const int x = UITheme::getHintSafeX(renderer, buttonPositions[i], buttonWidth);
     const bool hasLabel = labels[i] != nullptr && labels[i][0] != '\0';
     if (hasLabel) {
-      TouchRegistry::getInstance().add(Rect{x, pageHeight - buttonY, buttonWidth, buttonHeight}, i,
+#if FREEINK_DEVICE_METALIO_EINK4
+      const int hitLeft = (i == 0) ? 0 : (x - 4);
+      const int hitRight = (i == 3) ? screenWidth : (x + buttonWidth + 4);
+      const int hitTop = std::max(0, pageHeight - buttonY - 12);
+      const Rect hitRect{hitLeft, hitTop, hitRight - hitLeft, pageHeight - hitTop};
+#else
+      const Rect hitRect{x, pageHeight - buttonY, buttonWidth, buttonHeight};
+#endif
+      TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(renderer, hitRect, origOrientation), i,
                                        TouchRegistry::Button);
       const Color background = i == selectedIndex ? Color::LightGray : Color::White;
       renderer.fillRoundedRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, kButtonCornerRadius, background);

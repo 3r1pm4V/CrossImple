@@ -296,8 +296,8 @@ class OptionPopup {
       layoutValid = false;
       requestUpdate();
     };
-    buttonNavigator.onPreviousRelease([&movePrevious] { movePrevious(false); });
-    buttonNavigator.onNextRelease([&moveNext] { moveNext(false); });
+    buttonNavigator.onPreviousPress([&movePrevious] { movePrevious(false); });
+    buttonNavigator.onNextPress([&moveNext] { moveNext(false); });
     buttonNavigator.onPreviousContinuous([&movePrevious] { movePrevious(true); });
     buttonNavigator.onNextContinuous([&moveNext] { moveNext(true); });
 

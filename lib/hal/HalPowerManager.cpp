@@ -5,6 +5,7 @@
 #include <PowerManager.h>
 #include <WiFi.h>
 #include <esp_sleep.h>
+#include <esp_system.h>
 #include <soc/soc_caps.h>
 
 #include <cassert>
@@ -159,9 +160,30 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio) const {
   freeink::PowerManager::powerDownRailsForSleep();
 
 #if FREEINK_DEVICE_METALIO_EINK4
-  // Deep sleep leaves the board, 4G modem and audio module powered, so cut
-  // power instead; the button cold-boots it. Returns only on USB power.
+  // On battery the power switch cuts the board's power. If USB keeps it alive,
+  // wait for a fresh press and reboot because storage and the panel are down.
   freeink::metalio::powerOff();
+  constexpr gpio_num_t kPowerPin = GPIO_NUM_3;
+  while (gpio_get_level(kPowerPin) == 0) {
+    delay(10);
+  }
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  gpio_intr_disable(kPowerPin);
+  const bool gpioWakeArmed = gpio_wakeup_enable(kPowerPin, GPIO_INTR_LOW_LEVEL) == ESP_OK &&
+                            esp_sleep_enable_gpio_wakeup() == ESP_OK;
+  while (true) {
+    if (gpioWakeArmed && esp_light_sleep_start() == ESP_OK &&
+        esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
+      break;
+    }
+    // A press can also arrive before sleep starts and cause sleep rejection.
+    if (gpio_get_level(kPowerPin) == 0) break;
+    delay(10);
+  }
+  while (gpio_get_level(kPowerPin) == 0) {
+    delay(10);
+  }
+  esp_restart();
 #endif
 
   // The SDK convenience helper currently isolates every GPIO after arming the

@@ -8,6 +8,7 @@
 #include <Epub.h>
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
+#include <HalGPIO.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <I18n.h>
@@ -58,7 +59,11 @@ namespace {
 constexpr uint32_t FILE_TRANSFER_MODE_MASK = 0xFF;
 constexpr uint32_t FILE_TRANSFER_RETURN_TO_READER = 1U << 8;
 
+#if FREEINK_DEVICE_METALIO_EINK4
+constexpr bool hasStickyReaderDetailsPanel() { return true; }
+#else
 constexpr bool hasStickyReaderDetailsPanel() { return false; }
+#endif
 
 uint32_t fileTransferBootPayload(const NetworkMode mode, const bool returnToReader) {
   return static_cast<uint32_t>(mode) | (returnToReader ? FILE_TRANSFER_RETURN_TO_READER : 0);
@@ -81,6 +86,7 @@ FrontlightPanelContext buildFrontlightPanelContext(Activity& activity, GfxRender
                                                    MappedInputManager& mappedInput) {
   FrontlightPanelContext context;
   context.sourceActivity = &activity;
+  context.showReaderDetails = hasStickyReaderDetailsPanel() && !Frontlight.present();
   const std::string currentPath = activity.getCurrentBookPath();
   const bool currentBookValid = isReaderBookFile(currentPath) && Storage.exists(currentPath.c_str());
   const bool currentEpubValid = FsHelpers::hasEpubExtension(currentPath) && currentBookValid;
@@ -715,6 +721,9 @@ void ActivityManager::loop() {
           stackActivities.pop_back();
         }
       } else if (pendingAction == PendingAction::Push) {
+#if FREEINK_DEVICE_METALIO_EINK4
+        gpio.suppressTouchContact();
+#endif
         // Move current activity to stack
         stackActivities.push_back(std::move(currentActivity));
       }
@@ -909,6 +918,10 @@ void ActivityManager::notifyUserInput() {
 void ActivityManager::exitActivity(const RenderLock& lock) {
   // Note: lock must be held by the caller
   if (currentActivity) {
+#if FREEINK_DEVICE_METALIO_EINK4
+    // The HAL only suppresses the current contact or its release frame.
+    gpio.suppressTouchContact();
+#endif
     TouchRegistry::getInstance().clear();
     currentActivity->onExit();
     currentActivity.reset();

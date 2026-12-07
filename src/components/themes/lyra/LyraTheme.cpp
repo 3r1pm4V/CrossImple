@@ -374,14 +374,20 @@ void LyraTheme::drawListWithMetrics(const GfxRenderer& renderer, Rect rect, int 
 
 void LyraTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                 const char* btn4, const bool allowInvertedText) const {
-  if (gpio.hasTouch()) return;
+  if (!deviceUsesFrontButtonHints(gpio)) return;
 
   const GfxRenderer::Orientation orig_orientation = renderer.getOrientation();
   const bool invertText = allowInvertedText && orig_orientation == GfxRenderer::Orientation::PortraitInverted;
   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
 
   const int pageHeight = renderer.getScreenHeight();
+#if FREEINK_DEVICE_METALIO_EINK4
+  constexpr int buttonWidth = 106;
+  constexpr int narrowButtonPositions[] = {16, 130, 244, 358};
+#else
   constexpr int buttonWidth = 80;
+  constexpr int narrowButtonPositions[] = {58, 146, 254, 342};
+#endif
   constexpr int smallButtonHeight = 15;
   constexpr int buttonHeight = LyraMetrics::values.buttonHintsHeight;
   const int buttonY =
@@ -389,7 +395,6 @@ void LyraTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const c
   const int textYOffset = std::max(1, (buttonHeight - renderer.getTextHeight(SMALL_FONT_ID)) / 2);
   // Keyed to the portrait panel width: the 528-wide X3 gets more spacing than
   // the 480-wide boards (X4, X4 Pro, and the other 800x480 panels).
-  constexpr int narrowButtonPositions[] = {58, 146, 254, 342};
   constexpr int wideButtonPositions[] = {65, 157, 291, 383};
   const int* buttonPositions = renderer.getScreenWidth() >= 528 ? wideButtonPositions : narrowButtonPositions;
   const char* labels[] = {btn1, btn2, btn3, btn4};
@@ -397,7 +402,15 @@ void LyraTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const c
   for (int i = 0; i < 4; i++) {
     const int x = UITheme::getHintSafeX(renderer, buttonPositions[i], buttonWidth);
     if (labels[i] != nullptr && labels[i][0] != '\0') {
-      TouchRegistry::getInstance().add(Rect{x, pageHeight - buttonY, buttonWidth, buttonHeight}, i,
+#if FREEINK_DEVICE_METALIO_EINK4
+      const int hitLeft = (i == 0) ? 0 : (x - 4);
+      const int hitRight = (i == 3) ? renderer.getScreenWidth() : (x + buttonWidth + 4);
+      const int hitTop = std::max(0, pageHeight - buttonY - 12);
+      const Rect hitRect{hitLeft, hitTop, hitRight - hitLeft, pageHeight - hitTop};
+#else
+      const Rect hitRect{x, pageHeight - buttonY, buttonWidth, buttonHeight};
+#endif
+      TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(renderer, hitRect, orig_orientation), i,
                                        TouchRegistry::Button);
       // Draw the filled background and border for a FULL-sized button
       renderer.fillRoundedRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, cornerRadius, Color::White);

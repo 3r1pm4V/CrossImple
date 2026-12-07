@@ -33,6 +33,7 @@ class HalDisplay {
   // counter; otherwise the first two paints get promoted to FULL
   // (~770ms each on X3).
   void begin(bool seamless = false);
+  void wakeFromLightSleep();
   // Starts hardware initialization on SDMMC S3 boards; begin() joins it before
   // applying wake policy. SPI boards keep their existing synchronous path.
   void startBegin();

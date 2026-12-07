@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 
@@ -808,11 +809,14 @@ void CrossPointWebServer::handleStatus() const {
   }
 #endif
 
-  if (valid) {
-    doc["serial"] = snBuf;
-  } else {
-    doc["serial"] = "Not found";
+  if (!valid) {
+#ifdef SIMULATOR
+    std::snprintf(snBuf, sizeof(snBuf), "Not found");
+#else
+    std::snprintf(snBuf, sizeof(snBuf), "%012llX", static_cast<unsigned long long>(ESP.getEfuseMac()));
+#endif
   }
+  doc["serial"] = snBuf;
 
   String response;
   serializeJson(doc, response);

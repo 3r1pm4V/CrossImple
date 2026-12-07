@@ -1,6 +1,15 @@
 ## [v0.34] - 2026-12-02
 
+### Đã thêm (Added)
+- **Màn hình ngủ Ảnh ghép bìa sách**: Ghép các bìa sách đã lưu, làm nổi bật bìa sách đang đọc và hiển thị tiến độ đọc.
+
 ### Đã sửa (Fixed)
+- **Menu EPUB và Ảnh ghép bìa sách**: Nút Back không còn điều chỉnh giá trị trong menu. Khi dựng ảnh ghép, mỗi bìa chỉ được đọc và lấy mẫu một lần, và tiêu đề được ẩn nếu không đủ chỗ.
+- **Sách gần đây và Ảnh ghép bìa sách**: Mở nhanh sách mới hoặc sách ở vị trí khác vẫn đưa sách lên đầu danh sách gần đây. Ảnh ghép ưu tiên bìa tùy chỉnh hoặc bìa đầy đủ, căn giữa bìa nhỏ theo kích thước thật và hiển thị logo nếu vẽ bìa thất bại.
+- **Cảm ứng khi chuyển màn hình trên Metalio E-Ink 4**: Chặn thao tác chạm còn giữ từ màn hình trước và nhận nhấc tay nhanh hơn khi bộ điều khiển CST816S ngừng phản hồi.
+- **Cải thiện thao tác trên Metalio E-Ink 4**: Mở rộng vùng chạm của bốn nút dưới màn hình và ưu tiên mở menu EPUB khi đang dàn trang nền.
+- **Giảm nháy màn hình trên Metalio E-Ink 4**: Dùng làm mới nhanh khi vào hoặc thoát chế độ ngủ và khi chuyển màn hình trong mục Truyền tệp.
+- **Tối ưu RAM, tốc độ, sleep/wake & màn hình ngủ Book Collage trên Xteink X4 Classic (`x4-classic`)**: Chuyển bộ đệm tạm BW 48 KB trong `GfxRenderer::storeBwBuffer()` sang PSRAM trên thiết bị có PSRAM; phản hồi ngay khi nhấn nút (`onPress` / `onPressAndContinuous`) cho điều hướng theo hướng trong `SettingsActivity` và `EpubReaderDrawerActivity`; bật `allowFastInitialRefresh` khi mở sách đã cache từ Home/Thư viện/File Browser và khi wake từ sleep để tránh nháy đen `HALF_REFRESH`; triển khai `restoreVisibleFrame()` trong `FreeInkDisplay` / `Uc8279X4Driver` và lưu `sleep_frame.bin` trước khi sleep trên `x4-classic` để nạp lại khung hình trước vào `DTM1` khi wake giúp chuyển về Home/Reader bằng `FAST_REFRESH` không nháy đen; dùng `FAST_REFRESH` cho các màn hình ngủ 1-bit (`Collage`, `Minimal`, `Dashboard`, `Default`, `Blank`) trên `x4-classic` và giữ `HALF_REFRESH` + `ImageToneProfile::Legacy` (trên UC8279) cho màn hình ngủ 4-level grayscale (`Custom`, `Cover`); vẽ bìa trung tâm Book Collage bằng box-average + Floyd-Steinberg 1-bit trên nền 64 thẻ phủ kín góc màn hình.
 - **Tối ưu vào/thoát EPUB và prefetch chương kế tiếp (`TASK-11`)**: Chỉ vẽ feedback mở sách một lần, bỏ khởi tạo optimizer-index lặp lại và nạp hyphenation theo nhu cầu; bỏ các lượt ghi state/stats/link stack khi không đổi và tái dùng danh sách sách gần đây ở Home khi metadata khớp; trên X3/máy không PSRAM, silent prefetch chỉ thử một lần, không xóa cache font SD và khôi phục framebuffer hiện tại.
 
 ## [v0.33] - 2026-12-02

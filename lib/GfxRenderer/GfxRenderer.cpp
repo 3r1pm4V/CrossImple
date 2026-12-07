@@ -11,6 +11,7 @@
 #include <LanguageBenchmark.h>
 #endif
 #include <Logging.h>
+#include <Memory.h>
 #include <SdCardFont.h>
 #include <Utf8.h>
 #include <freertos/task.h>
@@ -3396,7 +3397,16 @@ bool GfxRenderer::storeBwBuffer() {
 
     const size_t offset = i * BW_BUFFER_CHUNK_SIZE;
     const size_t chunkSize = std::min(BW_BUFFER_CHUNK_SIZE, static_cast<size_t>(frameBufferSize - offset));
-    bwBufferChunks[i] = static_cast<uint8_t*>(malloc(chunkSize));
+    uint8_t* chunk = nullptr;
+#if defined(ARDUINO_ARCH_ESP32) && !defined(SIMULATOR)
+    if (psramHeapAvailable()) {
+      chunk = static_cast<uint8_t*>(heap_caps_malloc(chunkSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
+#endif
+    if (!chunk) {
+      chunk = static_cast<uint8_t*>(malloc(chunkSize));
+    }
+    bwBufferChunks[i] = chunk;
 
     if (!bwBufferChunks[i]) {
       LOG_ERR("GFX", "!! Failed to allocate BW buffer chunk %zu (%zu bytes)", i, chunkSize);
@@ -3460,6 +3470,15 @@ void GfxRenderer::getOrientedViewableTRBL(int* outTop, int* outRight, int* outBo
   *outRight = insets.edges[1];
   *outBottom = insets.edges[2];
   *outLeft = insets.edges[3];
+}
+
+bool GfxRenderer::supportsGrayscale() const {
+#ifdef SIMULATOR
+  return false;
+#else
+  return display.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported() ||
+         display.grayscaleCapabilities(HalDisplay::GrayscaleMode::Overlay).supported();
+#endif
 }
 
 bool GfxRenderer::supportsAbsoluteGrayscale() const {

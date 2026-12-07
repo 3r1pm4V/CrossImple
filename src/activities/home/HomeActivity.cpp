@@ -30,6 +30,7 @@
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "DeviceCapabilities.h"
 #include "FilenameFontSystem.h"
 #include "GlobalActions.h"
 #include "MappedInputManager.h"
@@ -336,7 +337,10 @@ bool isDesktopTheme() {
 
 bool usesMinimalHomeInteraction() { return isMinimalTheme() || isDashboardTheme() || isDesktopTheme(); }
 
-bool showMinimalHomeButtonHints(const MappedInputManager& mappedInput) { return !mappedInput.hasTouch(); }
+bool showMinimalHomeButtonHints(const MappedInputManager& mappedInput) {
+  (void)mappedInput;
+  return deviceUsesFrontButtonHints(gpio);
+}
 
 bool isAnyFrontButtonPressed(const MappedInputManager& mappedInput) {
   return mappedInput.isFrontButtonPressed(HalGPIO::BTN_BACK) ||
@@ -1452,8 +1456,10 @@ void HomeActivity::loop() {
     }
   }
 
-  // 3) Global swipe down from top on ANY theme opens Settings
-  if (mappedInput.wasSwipe() == MappedInputManager::SwipeDir::Down) {
+  // 3) Global swipe down on non-Control-Center boards opens Settings; boards with
+  // a top-edge Control Center swipe (e.g. Metalio E-Ink 4, X4 Pro) reserve it
+  // for ActivityManager::openFrontlightPanel().
+  if (!mappedInput.hasHomeKey() && mappedInput.wasSwipe() == MappedInputManager::SwipeDir::Down) {
     onSettingsOpen();
     return;
   }
@@ -1574,6 +1580,7 @@ void HomeActivity::loop() {
       int touchY = 0;
       if (mappedInput.wasScreenTouchDown(touchX, touchY) &&
           !containsPoint(MinimalTheme::buttonMenuPanelRect(renderer, menuCount), touchX, touchY)) {
+        mappedInput.suppressCurrentTouchContact();
         minimalMenuOpen = false;
         minimalHomeNavIndex = -1;
         requestUpdate();
@@ -1632,7 +1639,10 @@ void HomeActivity::loop() {
       return;
     }
 
-    const int homeNavCount = (isDesktopTheme() && mappedInput.hasTouch()) ? 4 : minimalHomeNavCount(!recentBooks.empty());
+    const int homeNavCount =
+        (isDesktopTheme() && mappedInput.hasTouch() && !deviceUsesFrontButtonHints(gpio))
+            ? 4
+            : minimalHomeNavCount(!recentBooks.empty());
     if (minimalHomeNavIndex >= homeNavCount) {
       minimalHomeNavIndex = homeNavCount - 1;
     }
@@ -1661,7 +1671,7 @@ void HomeActivity::loop() {
           requestUpdate();
           break;
         case 1:
-          if (isDesktopTheme() && mappedInput.hasTouch()) {
+          if (isDesktopTheme() && mappedInput.hasTouch() && !deviceUsesFrontButtonHints(gpio)) {
             if (SETTINGS.isLibraryFileBrowserSwapped())
               onFileBrowserOpen();
             else
@@ -1674,7 +1684,7 @@ void HomeActivity::loop() {
           onSettingsOpen();
           break;
         case 3:
-          if (isDesktopTheme() && mappedInput.hasTouch()) {
+          if (isDesktopTheme() && mappedInput.hasTouch() && !deviceUsesFrontButtonHints(gpio)) {
             if (SETTINGS.isLibraryFileBrowserSwapped())
               onLibraryOpen();
             else
@@ -2366,7 +2376,7 @@ void HomeActivity::onSelectBook(const std::string& path) {
   if (Storage.exists(CAROUSEL_CACHE_TMP_PATH)) {
     Storage.remove(CAROUSEL_CACHE_TMP_PATH);
   }
-  activityManager.goToReader(path);
+  activityManager.goToReader(path, false, true);
 }
 
 void HomeActivity::onMinimalBrowseOpen() {

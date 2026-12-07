@@ -229,12 +229,24 @@ const std::vector<SettingInfo>& getBaseSettingsList() {
                           "hapticIntensity", StrId::STR_CAT_CONTROLS));
 #endif
 #if FREEINK_DEVICE_METALIO_EINK4
-    add(buildHomeButtonActionSetting(StrId::STR_PILL_BUTTON_LEFT, &CrossPointSettings::pillButtonLeftAction,
-                                     "pillButtonLeftAction"));
-    add(buildHomeButtonActionSetting(StrId::STR_PILL_BUTTON_RIGHT, &CrossPointSettings::pillButtonRightAction,
-                                     "pillButtonRightAction"));
-    add(buildHomeButtonActionSetting(StrId::STR_AI_BUTTON, &CrossPointSettings::aiButtonAction,
-                                     "aiButtonAction"));
+    add(SettingInfo::Enum(StrId::STR_SIDE_BTN_LAYOUT, &CrossPointSettings::sideButtonLayout,
+                          {StrId::STR_PREV_NEXT, StrId::STR_NEXT_PREV, StrId::STR_DISABLED, StrId::STR_NEXT_NEXT,
+                           StrId::STR_PREV_PREV},
+                          "sideButtonLayout", StrId::STR_CAT_CONTROLS));
+    add(SettingInfo::Enum(StrId::STR_LONG_PRESS_BEHAVIOR, &CrossPointSettings::longPressButtonBehavior,
+                          {StrId::STR_OFF, StrId::STR_LONG_PRESS_BEHAVIOR_SKIP,
+                           StrId::STR_LONG_PRESS_BEHAVIOR_ORIENTATION},
+                          "longPressButtonBehavior", StrId::STR_CAT_CONTROLS));
+    add(SettingInfo::Enum(StrId::STR_PILL_BUTTON_LEFT, &CrossPointSettings::pillButtonLeftAction,
+                          {StrId::STR_PREV_PAGE, StrId::STR_NEXT_PAGE, StrId::STR_DISABLED}, "pillButtonLeftAction",
+                          StrId::STR_CAT_CONTROLS)
+            .withEnumRawValues({CrossPointSettings::PREVIOUS_PAGE, CrossPointSettings::PAGE_TURN,
+                                CrossPointSettings::IGNORE}));
+    add(SettingInfo::Enum(StrId::STR_PILL_BUTTON_RIGHT, &CrossPointSettings::pillButtonRightAction,
+                          {StrId::STR_PREV_PAGE, StrId::STR_NEXT_PAGE, StrId::STR_DISABLED}, "pillButtonRightAction",
+                          StrId::STR_CAT_CONTROLS)
+            .withEnumRawValues({CrossPointSettings::PREVIOUS_PAGE, CrossPointSettings::PAGE_TURN,
+                                CrossPointSettings::IGNORE}));
 #endif
     add(SettingInfo::Toggle(StrId::STR_ORIENTATION_AWARE, &CrossPointSettings::sideButtonOrientationAware,
                             "sideButtonOrientationAware", StrId::STR_CAT_CONTROLS));

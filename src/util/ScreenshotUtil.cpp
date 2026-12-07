@@ -6,6 +6,7 @@
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <Memory.h>
 
 #include <cstring>
 #include <string>
@@ -116,6 +117,12 @@ bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const uint8_t* f
   // Note: the width and height, we rotate the image 90d counter-clockwise to match the default display orientation
   int phyWidth = height;
   int phyHeight = width;
+  const uint32_t rowSizePadded = (phyWidth + 31) / 32 * 4;
+  auto rowBuffer = makeUniqueNoThrow<uint8_t[]>(rowSizePadded);
+  if (!rowBuffer) {
+    LOG_ERR("SCR", "Could not allocate BMP scanline");
+    return false;
+  }
 
   std::string path(filename);
   size_t last_slash = path.find_last_of('/');
@@ -150,20 +157,9 @@ bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const uint8_t* f
     return false;
   }
 
-  const uint32_t rowSizePadded = (phyWidth + 31) / 32 * 4;
-  // Max row size for 528px height (X3) after rotation = 68 bytes; use fixed buffer to avoid VLA
-  constexpr size_t kMaxRowSize = 68;
-  if (rowSizePadded > kMaxRowSize) {
-    LOG_ERR("SCR", "Row size %u exceeds buffer capacity", rowSizePadded);
-    // Explicitly close() file before calling Storage.remove()
-    file.close();
-    Storage.remove(filename);
-    return false;
-  }
-
   // rotate the image 90d counter-clockwise on-the-fly while writing to save memory
-  uint8_t rowBuffer[kMaxRowSize];
-  memset(rowBuffer, 0, rowSizePadded);
+  const int framebufferStride = (width + 7) / 8;
+  memset(rowBuffer.get(), 0, rowSizePadded);
 
   for (int outY = 0; outY < phyHeight; outY++) {
     for (int outX = 0; outX < phyWidth; outX++) {
@@ -171,17 +167,18 @@ bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const uint8_t* f
       // BMP rows are bottom-to-top, so outY=0 is the bottom of the displayed image
       int srcX = width - 1 - outY;     // phyHeight == width
       int srcY = phyWidth - 1 - outX;  // phyWidth == height
-      int fbIndex = srcY * (width / 8) + (srcX / 8);
+      int fbIndex = srcY * framebufferStride + (srcX / 8);
       uint8_t pixel = (framebuffer[fbIndex] >> (7 - (srcX % 8))) & 0x01;
       rowBuffer[outX / 8] |= pixel << (7 - (outX % 8));
     }
-    if (file.write(rowBuffer, rowSizePadded) != rowSizePadded) {
+    if (file.write(rowBuffer.get(), rowSizePadded) != rowSizePadded) {
       write_error = true;
       break;
     }
-    memset(rowBuffer, 0, rowSizePadded);  // Clear the buffer for the next row
+    memset(rowBuffer.get(), 0, rowSizePadded);
   }
 
+  if (!write_error) write_error = !file.sync();
   // Explicitly close() file before calling Storage.remove()
   file.close();
 

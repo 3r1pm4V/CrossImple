@@ -68,6 +68,7 @@ constexpr uint8_t SLEEP_SCREEN_STORAGE_ORDER[] = {
     static_cast<uint8_t>(CrossPointSettings::MINIMAL_STATS_SLEEP),
     static_cast<uint8_t>(CrossPointSettings::DASHBOARD_SLEEP),
     static_cast<uint8_t>(CrossPointSettings::COVER_OVERLAY),
+    static_cast<uint8_t>(CrossPointSettings::COLLAGE_SLEEP),
 };
 constexpr uint8_t SLEEP_SCREEN_STORAGE_ORDER_COUNT =
     sizeof(SLEEP_SCREEN_STORAGE_ORDER) / sizeof(SLEEP_SCREEN_STORAGE_ORDER[0]);
@@ -273,6 +274,54 @@ const char* CrossPointSettings::getDefaultDeviceName() {
 
 const char* CrossPointSettings::getEffectiveDeviceName() const {
   return isValidDeviceName(deviceName) ? deviceName : getDefaultDeviceName();
+}
+
+void CrossPointSettings::applyMetalioSideButtonSettings() {
+  switch (sideButtonLayout) {
+    case NEXT_PREV:
+      sideButtonUpShort = PAGE_TURN;
+      sideButtonDownShort = PREVIOUS_PAGE;
+      break;
+    case SIDE_BUTTONS_DISABLED:
+      sideButtonUpShort = IGNORE;
+      sideButtonDownShort = IGNORE;
+      break;
+    case NEXT_NEXT:
+      sideButtonUpShort = PAGE_TURN;
+      sideButtonDownShort = PAGE_TURN;
+      break;
+    case PREV_PREV:
+      sideButtonUpShort = PREVIOUS_PAGE;
+      sideButtonDownShort = PREVIOUS_PAGE;
+      break;
+    case PREV_NEXT:
+    default:
+      sideButtonUpShort = PREVIOUS_PAGE;
+      sideButtonDownShort = PAGE_TURN;
+      break;
+  }
+
+  if (sideButtonLayout == SIDE_BUTTONS_DISABLED) {
+    sideButtonUpLong = IGNORE;
+    sideButtonDownLong = IGNORE;
+    return;
+  }
+
+  switch (longPressButtonBehavior) {
+    case CHAPTER_SKIP:
+      sideButtonUpLong = sideButtonUpShort == PREVIOUS_PAGE ? SIDE_PREVIOUS_CHAPTER : SIDE_NEXT_CHAPTER;
+      sideButtonDownLong = sideButtonDownShort == PREVIOUS_PAGE ? SIDE_PREVIOUS_CHAPTER : SIDE_NEXT_CHAPTER;
+      break;
+    case ORIENTATION_CHANGE:
+      sideButtonUpLong = SIDE_ROTATE_COUNTERCLOCKWISE;
+      sideButtonDownLong = SIDE_ROTATE_CLOCKWISE;
+      break;
+    case OFF:
+    default:
+      sideButtonUpLong = IGNORE;
+      sideButtonDownLong = IGNORE;
+      break;
+  }
 }
 
 void CrossPointSettings::validateFrontButtonMapping(CrossPointSettings& settings) {
@@ -774,6 +823,14 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
     sideButtonDownLong = legacyLongAction(false);
     needsResave = true;
   }
+#if FREEINK_DEVICE_METALIO_EINK4
+  if (BoardConfig::isMetalioEInk4()) {
+    sideButtonLayout = clamp(doc["sideButtonLayout"] | sideButtonLayout, SIDE_BUTTON_LAYOUT_COUNT, PREV_NEXT);
+    longPressButtonBehavior =
+        clamp(doc["longPressButtonBehavior"] | longPressButtonBehavior, LONG_PRESS_BUTTON_BEHAVIOR_COUNT, OFF);
+    applyMetalioSideButtonSettings();
+  }
+#endif
 
   const auto readLibraryChoice = [&](const char* key, uint8_t& choice, const int optionCount) {
     const int stored = doc[key] | static_cast<int>(choice);
@@ -1466,6 +1523,7 @@ bool CrossPointSettings::verifySleepScreenMigrationContract() {
          sleepScreenStorageToMode(dashboardSleepStorageValue) == DASHBOARD_SLEEP &&
          sleepScreenModeToStorage(DASHBOARD_SLEEP) == dashboardSleepStorageValue &&
          sleepScreenStorageToMode(12) == COVER_OVERLAY && sleepScreenModeToStorage(COVER_OVERLAY) == 12 &&
+         sleepScreenStorageToMode(13) == COLLAGE_SLEEP && sleepScreenModeToStorage(COLLAGE_SLEEP) == 13 &&
          sleepScreenStorageToMode(UINT8_MAX) == DARK;
 }
 #endif

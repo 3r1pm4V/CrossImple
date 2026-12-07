@@ -133,8 +133,8 @@ void LibrarySettingsActivity::loop() {
     topIndex = listNav.top;
     requestUpdate();
   };
-  buttonNavigator.onNextRelease([&] { move(ButtonNavigator::nextIndex(selection, ROW_COUNT)); });
-  buttonNavigator.onPreviousRelease([&] { move(ButtonNavigator::previousIndex(selection, ROW_COUNT)); });
+  buttonNavigator.onNextPress([&] { move(ButtonNavigator::nextIndex(selection, ROW_COUNT)); });
+  buttonNavigator.onPreviousPress([&] { move(ButtonNavigator::previousIndex(selection, ROW_COUNT)); });
 }
 
 void LibrarySettingsActivity::screen(UiApp::ScreenType& screen, void* user) {

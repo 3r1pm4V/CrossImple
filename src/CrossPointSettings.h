@@ -40,6 +40,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     MINIMAL_STATS_SLEEP = 10,
     DASHBOARD_SLEEP = 11,
     COVER_OVERLAY = 12,
+    COLLAGE_SLEEP = 13,
     SLEEP_SCREEN_MODE_COUNT
   };
   enum SLEEP_SCREEN_COVER_MODE { FIT = 0, CROP = 1, SLEEP_SCREEN_COVER_MODE_COUNT };
@@ -151,6 +152,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     NEXT_PREV = 1,
     SIDE_BUTTONS_DISABLED = 2,
     NEXT_NEXT = 3,
+    PREV_PREV = 4,
     SIDE_BUTTON_LAYOUT_COUNT
   };
 
@@ -853,6 +855,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
                                     EpubRenderMode renderMode = EpubRenderMode::CrossInkDefault) const;
 
   static void validateFrontButtonMapping(CrossPointSettings& settings);
+  void applyMetalioSideButtonSettings();
   static void validateReaderFrontButtonMapping(CrossPointSettings& settings);
   static bool isTwoFingerSwipeActionAvailable(uint8_t action, bool frontlightPresent, bool hasColorTemperature);
   static bool normalizeTwoFingerSwipeActions(CrossPointSettings& settings,

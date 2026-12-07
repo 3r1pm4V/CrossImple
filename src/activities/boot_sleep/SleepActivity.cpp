@@ -1,6 +1,7 @@
 #include "SleepActivity.h"
 
 #include <BitmapHelpers.h>
+#include <BoardConfig.h>
 #include <Epub.h>
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
@@ -10,6 +11,8 @@
 #include <HalGPIO.h>
 #include <HalStorage.h>
 #include <I18n.h>
+#include <LibraryBuilder.h>
+#include <LibraryIndexFile.h>
 #include <Memory.h>
 #include <PNGdec.h>
 // PNGdec's bundled zlib internals leak this macro into later FreeInkUI headers.
@@ -18,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <memory>
 #include <new>
@@ -36,6 +40,7 @@
 #include "CrossPointState.h"
 #include "ImageFolderIndex.h"
 #include "RecentBooksStore.h"
+#include "SleepCollage.h"
 #include "SleepCoverAssets.h"
 #include "activities/reader/ReaderUtils.h"
 #include "components/UITheme.h"
@@ -52,6 +57,11 @@ namespace {
 
 constexpr bool TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH = true;
 constexpr int sleepBuildInfoSideMargin = 20;
+
+HalDisplay::RefreshMode sleepRefreshMode() {
+  return (BoardConfig::isMetalioEInk4() || BoardConfig::isX4Classic()) ? HalDisplay::FAST_REFRESH
+                                                                       : HalDisplay::HALF_REFRESH;
+}
 
 bool useGrayscaleSleepCover() {
   return SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::FOUR_LEVEL_GRAYSCALE;
@@ -595,7 +605,8 @@ void SleepActivity::onEnter() {
   // transient update beneath the final OEM-style sleep refresh. Render only
   // the final sleep frame on that panel family. On X3, only show the popup when
   // the sleep screen must decode an uncached cover image from the EPUB/ZIP.
-  const bool canShowSleepPopup = !BoardConfig::isX4Pro() && !CROSSINK_APP_DEVICE_X4CLASSIC;
+  const bool canShowSleepPopup = !BoardConfig::isX4Pro() && !CROSSINK_APP_DEVICE_X4CLASSIC &&
+                                 !BoardConfig::isMetalioEInk4();
   bool sleepRequiresUncachedCoverDecode = false;
   if (canShowSleepPopup &&
       (sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER ||
@@ -645,6 +656,8 @@ void SleepActivity::onEnter() {
       return renderMinimalStatsSleepScreen();
     case (CrossPointSettings::SLEEP_SCREEN_MODE::DASHBOARD_SLEEP):
       return renderDashboardSleepScreen();
+    case (CrossPointSettings::SLEEP_SCREEN_MODE::COLLAGE_SLEEP):
+      return renderCollageSleepScreen();
     default:
       return renderDefaultSleepScreen();
   }
@@ -682,6 +695,9 @@ bool SleepActivity::rendersBeforeExit() const {
       // Page Overlay snapshots the active BW framebuffer via storeBwBuffer() in onEnter()
       // before outgoing reader activities flush progress/bookmarks to SD.
       return true;
+    case CrossPointSettings::SLEEP_SCREEN_MODE::COLLAGE_SLEEP:
+      // Let the reader save the latest progress and free its layout before a cache miss.
+      return false;
     default:
       // Stats and overlay screens need the latest persisted reader state.
       // Quick Resume keeps its existing retained-frame lifecycle.
@@ -701,7 +717,8 @@ void SleepActivity::renderCustomSleepScreen() const {
     // Use image-specific gray levels only when the panel accepts complete planes.
     Bitmap bitmap(
         file, true,
-        imageToneProfile(renderer.supportsAbsoluteGrayscale() && useGrayscaleSleepCover()));
+        imageToneProfile(renderer.supportsAbsoluteGrayscale() && useGrayscaleSleepCover() &&
+                         BoardConfig::ACTIVE.displayController != BoardConfig::DisplayController::UC8279));
     const BmpReaderError parseResult = bitmap.parseHeaders();
     if (parseResult != BmpReaderError::Ok) {
       LOG_ERR("SLP", "Failed to parse custom sleep BMP %s: %s", selection.path.c_str(),
@@ -744,7 +761,8 @@ void SleepActivity::renderCustomSleepScreen() const {
   if (Storage.openFileForRead("SLP", "/sleep.bmp", file)) {
     Bitmap bitmap(
         file, true,
-        imageToneProfile(renderer.supportsAbsoluteGrayscale() && useGrayscaleSleepCover()));
+        imageToneProfile(renderer.supportsAbsoluteGrayscale() && useGrayscaleSleepCover() &&
+                         BoardConfig::ACTIVE.displayController != BoardConfig::DisplayController::UC8279));
     if (bitmap.parseHeaders() == BmpReaderError::Ok) {
       const bool success = renderBitmapSleepScreen(bitmap);
       file.close();
@@ -756,10 +774,7 @@ void SleepActivity::renderCustomSleepScreen() const {
   renderDefaultSleepScreen();
 }
 
-// Sleep screens paint with a single HALF refresh (stock parity): the OEM X4
-// firmware's only clean refresh in normal operation is the single-pass 0xD7
-// sequence, used once for the sleep image. It never runs the multi-flash GC
-// waveform (0xF7) that FULL_REFRESH selects (#2471's blinking complaint).
+// X4 uses a single-pass HALF refresh for the sleep image. Metalio uses FAST.
 void SleepActivity::renderDefaultSleepScreen() const {
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
@@ -782,7 +797,7 @@ void SleepActivity::renderDefaultSleepScreen() const {
   renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 118, visibleBuildInfo.c_str(), lightSleepScreen);
 #endif
 
-  renderer.displayBuffer(HalDisplay::HALF_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+  renderer.displayBuffer(sleepRefreshMode(), TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
 }
 
 SleepActivity::BitmapPlacement SleepActivity::prepareSleepBitmap(Bitmap& bitmap) const {
@@ -854,9 +869,8 @@ bool SleepActivity::drawSleepBitmap(Bitmap& bitmap, const BitmapPlacement& place
 
 bool SleepActivity::renderBitmapSleepScreen(Bitmap& bitmap) const {
   const auto placement = prepareSleepBitmap(bitmap);
-  renderer.clearScreen();
 
-  const bool hasGreyscale = bitmap.hasGreyscale() && useGrayscaleSleepCover();
+  const bool hasGreyscale = bitmap.hasGreyscale() && useGrayscaleSleepCover() && renderer.supportsGrayscale();
   const bool absolute = renderer.supportsAbsoluteGrayscale();
   const bool direct = absolute && renderer.supportsDirectGrayscale();
 
@@ -867,24 +881,24 @@ bool SleepActivity::renderBitmapSleepScreen(Bitmap& bitmap) const {
   }
 
   if (!hasGreyscale) {
-#if FREEINK_DEVICE_METALIO_EINK4
-    renderer.displayBuffer(HalDisplay::FULL_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
-#else
     renderer.displayBuffer(HalDisplay::FAST_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
-#endif
     return true;
   }
 
   // Prefer the Direct waveform where the panel implements it: it folds the B/W
   // base into the grayscale pass rather than pushing a separate base refresh
   // first. Cover tone selection is independent of the panel refresh mode.
+  const auto grayBaseRefresh = BoardConfig::isMetalioEInk4() ? sleepRefreshMode() : HalDisplay::HALF_REFRESH;
   if (absolute) {
 #if FREEINK_DEVICE_METALIO_EINK4
-    if (!direct) renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+    if (!direct) renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 #endif
-    if (!(direct ? renderer.displayDirectGrayscaleBase() : renderer.displayAbsoluteGrayscaleBase())) return false;
+    if (!(direct ? renderer.displayDirectGrayscaleBase(grayBaseRefresh)
+                 : renderer.displayAbsoluteGrayscaleBase(grayBaseRefresh))) {
+      return false;
+    }
   } else {
-    renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
+    renderer.displayGrayscaleBase(grayBaseRefresh);
   }
 
   for (const auto mode : {GfxRenderer::GRAYSCALE_LSB, GfxRenderer::GRAYSCALE_MSB}) {
@@ -981,7 +995,93 @@ void SleepActivity::renderReadingStatsSleepScreen() const {
   if (sleepCoverFilterInvertsGeneratedScreen()) {
     renderer.invertScreen();
   }
-  renderer.displayBuffer(HalDisplay::HALF_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+  renderer.displayBuffer(sleepRefreshMode(), TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+}
+
+void SleepActivity::renderCollageSleepScreen() const {
+  const auto savedOrientation = renderer.getOrientation();
+  renderer.setOrientation(GfxRenderer::Portrait);
+  renderer.setRenderMode(GfxRenderer::BW);
+  const int width = renderer.getScreenWidth();
+  const int height = renderer.getScreenHeight();
+  library::LibraryIndexFile libraryIndex;
+  const bool hasLibraryCount = libraryIndex.open(library::libraryIndexPath());
+  const uint16_t bookCount = libraryIndex.bookCount();
+  libraryIndex.close();
+
+  const auto& path = currentBookPath.empty() ? APP_STATE.openEpubPath : currentBookPath;
+  const RecentBook book = path.empty() ? RecentBook{} : recentBookForPath(path);
+  std::string cover;
+  if (!path.empty()) {
+    cover = resolveCachedCoverPath(path, false, ImageToneProfile::Legacy, true);
+    if (cover.empty() && book.coverState != RecentBook::CoverState::Missing &&
+        SleepCoverAssets::prepareFullCoverForPath(path, false, &renderer, ImageToneProfile::Legacy, true)) {
+      cachedCoverLookup.valid = false;
+      cover = resolveCachedCoverPath(path, false, ImageToneProfile::Legacy, true);
+    }
+  }
+  SleepCollage::drawBackground(renderer, bookCount);
+
+  const int heroWidth = width * 43 / 100;
+  const int heroHeight = height * 37 / 100;
+  const int heroCenterY = height * 43 / 100;
+  if (!SleepCollage::drawHero(renderer, cover, width / 2, heroCenterY, heroWidth, heroHeight)) {
+    const int x = (width - heroWidth) / 2 - 4;
+    const int y = heroCenterY - heroHeight / 2 - 4;
+    renderer.fillRect(x, y, heroWidth + 8, heroHeight + 8, false);
+    renderer.drawRect(x, y, heroWidth + 8, heroHeight + 8, 1, true);
+    renderer.drawImage(Logo120, (width - 120) / 2, heroCenterY - 60, 120, 120);
+  }
+
+  const int margin = width / 18;
+  const int cardWidth = width - 2 * margin;
+  constexpr int inset = 12;
+  const int rowHeight = renderer.getLineHeight(UI_10_FONT_ID);
+  const int taglineHeight = renderer.getLineHeight(SMALL_FONT_ID);
+  const int topRowH = std::max(rowHeight, taglineHeight + 8) + 6;
+  const int cardHeight = inset + topRowH + taglineHeight + 16;
+  const int cardY = height - cardHeight - height / 28;
+  renderer.fillRect(margin, cardY, cardWidth, cardHeight, false);
+  renderer.drawRect(margin, cardY, cardWidth, cardHeight, 1, true);
+
+  const float progress = path.empty() ? -1.0f : RecentBookProgress::loadPercent(book);
+  char badge[64] = {0};
+  if (progress >= 0.0f && hasLibraryCount) {
+    char booksPart[48];
+    std::snprintf(booksPart, sizeof(booksPart), tr(STR_SLEEP_COLLAGE_BOOKS_FORMAT), static_cast<unsigned>(bookCount));
+    std::snprintf(badge, sizeof(badge), "%d%% · %s", static_cast<int>(std::clamp(progress, 0.0f, 100.0f) + 0.5f),
+                  booksPart);
+  } else if (progress >= 0.0f) {
+    std::snprintf(badge, sizeof(badge), "%d%%", static_cast<int>(std::clamp(progress, 0.0f, 100.0f) + 0.5f));
+  } else if (hasLibraryCount) {
+    std::snprintf(badge, sizeof(badge), tr(STR_SLEEP_COLLAGE_BOOKS_FORMAT), static_cast<unsigned>(bookCount));
+  }
+
+  const int badgeWidth = badge[0] ? (renderer.getTextWidth(SMALL_FONT_ID, badge) + 18) : 0;
+  const int titleMaxW = cardWidth - 2 * inset - (badgeWidth > 0 ? badgeWidth + 10 : 0);
+  if (titleMaxW > 0) {
+    const auto title = renderer.truncatedText(
+        UI_10_FONT_ID, book.title.empty() ? tr(STR_SLEEP_COLLAGE) : book.title.c_str(), titleMaxW, EpdFontFamily::BOLD);
+    renderer.drawText(UI_10_FONT_ID, margin + inset, cardY + inset / 2 + (topRowH - rowHeight) / 2, title.c_str(), true,
+                      EpdFontFamily::BOLD);
+  }
+
+  if (badge[0]) {
+    const int badgeX = margin + cardWidth - inset - badgeWidth;
+    const int badgeY = cardY + inset / 2 + (topRowH - taglineHeight - 6) / 2;
+    const int badgeH = taglineHeight + 6;
+    renderer.fillRect(badgeX, badgeY, badgeWidth, badgeH, false);
+    renderer.drawRect(badgeX, badgeY, badgeWidth, badgeH, 1, true);
+    renderer.drawText(SMALL_FONT_ID, badgeX + 9, badgeY + 3, badge);
+  }
+
+  const int dividerY = cardY + inset / 2 + topRowH + 2;
+  renderer.drawLine(margin + inset, dividerY, margin + cardWidth - inset, dividerY);
+
+  const auto tagline = renderer.truncatedText(SMALL_FONT_ID, tr(STR_SLEEP_COLLAGE_TAGLINE), cardWidth - 2 * inset);
+  renderer.drawCenteredText(SMALL_FONT_ID, dividerY + 6, tagline.c_str());
+  renderer.displayBuffer(sleepRefreshMode(), TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+  renderer.setOrientation(savedOrientation);
 }
 
 void SleepActivity::renderMinimalSleepScreen() const {
@@ -1002,7 +1102,7 @@ void SleepActivity::renderMinimalSleepScreen() const {
   theme.drawSleepScreen(renderer, book,
                         BookStatsTracking::isEnabled(bookStatsCachePathFor(path)) ? &bookStats : nullptr,
                         progressPercent, sleepCoverFilterInvertsGeneratedScreen());
-  renderer.displayBuffer(HalDisplay::HALF_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+  renderer.displayBuffer(sleepRefreshMode(), TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
 }
 
 void SleepActivity::renderMinimalStatsSleepScreen() const {
@@ -1023,7 +1123,7 @@ void SleepActivity::renderMinimalStatsSleepScreen() const {
   MinimalTheme theme;
   theme.drawStatsSleepScreen(renderer, book, &bookStats, &globalStats, progressPercent,
                              sleepCoverFilterInvertsGeneratedScreen());
-  renderer.displayBuffer(HalDisplay::HALF_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+  renderer.displayBuffer(sleepRefreshMode(), TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
 }
 
 void SleepActivity::renderDashboardSleepScreen() const {
@@ -1058,7 +1158,7 @@ void SleepActivity::renderDashboardSleepScreen() const {
     theme.drawSleepScreen(renderer, book, &bookStats, &globalStats, progressPercent, chapterTitle.c_str(),
                           sleepCoverFilterInvertsGeneratedScreen());
   }
-  renderer.displayBuffer(HalDisplay::HALF_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+  renderer.displayBuffer(sleepRefreshMode(), TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
 }
 
 void SleepActivity::renderLastScreenSleepScreen() const {
@@ -1080,7 +1180,7 @@ void SleepActivity::renderLastScreenSleepScreen() const {
 
 void SleepActivity::renderBlankSleepScreen() const {
   renderer.clearScreen();
-  renderer.displayBuffer(HalDisplay::HALF_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+  renderer.displayBuffer(sleepRefreshMode(), TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
 }
 
 void SleepActivity::renderOverlaySleepScreen(Bitmap* cover) const {
@@ -1195,8 +1295,8 @@ void SleepActivity::renderOverlaySleepScreen(Bitmap* cover) const {
     }
     if (cover && cover->hasGreyscale() && useGrayscaleSleepCover() &&
         renderer.supportsAbsoluteGrayscale() &&
-        (renderer.supportsDirectGrayscale() ? renderer.displayDirectGrayscaleBase()
-                                            : renderer.displayAbsoluteGrayscaleBase())) {
+        (renderer.supportsDirectGrayscale() ? renderer.displayDirectGrayscaleBase(sleepRefreshMode())
+                                            : renderer.displayAbsoluteGrayscaleBase(sleepRefreshMode()))) {
       bool success = true;
       for (const auto mode : {GfxRenderer::GRAYSCALE_LSB, GfxRenderer::GRAYSCALE_MSB}) {
         renderer.setRenderMode(mode);
@@ -1302,8 +1402,8 @@ void SleepActivity::renderOverlaySleepScreen(Bitmap* cover) const {
 
     const bool absolute = renderer.supportsAbsoluteGrayscale();
     if (!absolute) return OverlayDrawResult::Drawn;
-    if (!(renderer.supportsDirectGrayscale() ? renderer.displayDirectGrayscaleBase()
-                                             : renderer.displayAbsoluteGrayscaleBase())) {
+    if (!(renderer.supportsDirectGrayscale() ? renderer.displayDirectGrayscaleBase(sleepRefreshMode())
+                                             : renderer.displayAbsoluteGrayscaleBase(sleepRefreshMode()))) {
       return OverlayDrawResult::Drawn;
     }
 
@@ -1431,12 +1531,7 @@ void SleepActivity::renderOverlaySleepScreen(Bitmap* cover) const {
   // over the sleep image.
   const bool shouldRunGrayscalePass = shouldUseReaderPageBackground && backgroundSupportsGrayscale && !overlayDrawn &&
                                       (backgroundWasRebuilt || (overlayBackgroundBufferStored && !path.empty()));
-#if FREEINK_DEVICE_METALIO_EINK4
-  const auto overlayRefreshMode = HalDisplay::HALF_REFRESH;
-#else
-  const auto overlayRefreshMode = HalDisplay::FAST_REFRESH;
-#endif
-  renderer.displayBuffer(overlayRefreshMode, !shouldRunGrayscalePass && TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH, !shouldRunGrayscalePass && TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
 
   if (!shouldRunGrayscalePass) {
     return;

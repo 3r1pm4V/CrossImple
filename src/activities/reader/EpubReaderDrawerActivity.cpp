@@ -2932,6 +2932,7 @@ void EpubReaderDrawerActivity::loop() {
     closePane();
     return;
   }
+  using Button = MappedInputManager::Button;
   if (!mappedInput.hasTouchHardware() && state.pane == ReaderDrawerPane::Percent) {
     // getHeldTime() can include another held button in a chord. Confirm's own
     // long press only counts while no directional button is held.
@@ -2953,20 +2954,22 @@ void EpubReaderDrawerActivity::loop() {
         activateKeypadFocus();
         return;
       }
-      buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this] { moveKeypadFocus(0, -1); });
-      buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this] { moveKeypadFocus(0, 1); });
-      buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [this] { moveKeypadFocus(-1, 0); });
-      buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, [this] { moveKeypadFocus(1, 0); });
+      buttonNavigator.onPressAndContinuous({Button::Left, Button::Left}, [this] { moveKeypadFocus(0, -1); });
+      buttonNavigator.onPressAndContinuous({Button::Right, Button::Right}, [this] { moveKeypadFocus(0, 1); });
+      buttonNavigator.onPressAndContinuous({Button::Up, Button::Up}, [this] { moveKeypadFocus(-1, 0); });
+      buttonNavigator.onPressAndContinuous({Button::Down, Button::Down}, [this] { moveKeypadFocus(1, 0); });
       return;
     }
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       completePercentSelection();
       return;
     }
-    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this] { adjustPercentSlider(-1); });
-    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this] { adjustPercentSlider(1); });
-    buttonNavigator.onPressAndContinuous({mappedInput.sliderIncreaseButton()}, [this] { adjustPercentSlider(10); });
-    buttonNavigator.onPressAndContinuous({mappedInput.sliderDecreaseButton()}, [this] { adjustPercentSlider(-10); });
+    const auto increase = mappedInput.sliderIncreaseButton();
+    const auto decrease = mappedInput.sliderDecreaseButton();
+    buttonNavigator.onPressAndContinuous({Button::Left, Button::Left}, [this] { adjustPercentSlider(-1); });
+    buttonNavigator.onPressAndContinuous({Button::Right, Button::Right}, [this] { adjustPercentSlider(1); });
+    buttonNavigator.onPressAndContinuous({increase, increase}, [this] { adjustPercentSlider(10); });
+    buttonNavigator.onPressAndContinuous({decrease, decrease}, [this] { adjustPercentSlider(-10); });
     return;
   }
   if (!mappedInput.hasTouchHardware() && state.pane == ReaderDrawerPane::AutoPageTurn) {
@@ -2978,10 +2981,12 @@ void EpubReaderDrawerActivity::loop() {
       adjustButtonSlider(delta);
       requestUpdate();
     };
-    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [&] { adjust(-1); });
-    buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [&] { adjust(1); });
-    buttonNavigator.onPressAndContinuous({mappedInput.sliderIncreaseButton()}, [&] { adjust(5); });
-    buttonNavigator.onPressAndContinuous({mappedInput.sliderDecreaseButton()}, [&] { adjust(-5); });
+    const auto increase = mappedInput.sliderIncreaseButton();
+    const auto decrease = mappedInput.sliderDecreaseButton();
+    buttonNavigator.onPressAndContinuous({Button::Left, Button::Left}, [&] { adjust(-1); });
+    buttonNavigator.onPressAndContinuous({Button::Right, Button::Right}, [&] { adjust(1); });
+    buttonNavigator.onPressAndContinuous({increase, increase}, [&] { adjust(5); });
+    buttonNavigator.onPressAndContinuous({decrease, decrease}, [&] { adjust(-5); });
     return;
   }
   if (!mappedInput.hasTouchHardware() && readerDrawerStepChangesSettings(state.pane)) {
@@ -3028,13 +3033,13 @@ void EpubReaderDrawerActivity::loop() {
     const auto right = mappedInput.menuButton(MappedInputManager::Button::Right);
     const auto up = mappedInput.menuButton(MappedInputManager::Button::Up);
     const auto down = mappedInput.menuButton(MappedInputManager::Button::Down);
-    buttonNavigator.onRelease({down, down}, [this] { moveSelection(true, false); });
-    buttonNavigator.onRelease({up, up}, [this] { moveSelection(false, false); });
+    buttonNavigator.onPress({down, down}, [this] { moveSelection(true, false); });
+    buttonNavigator.onPress({up, up}, [this] { moveSelection(false, false); });
     buttonNavigator.onContinuous({down, down}, [this] { moveSelection(true, true); });
     buttonNavigator.onContinuous({up, up}, [this] { moveSelection(false, true); });
     if (state.pane == ReaderDrawerPane::Root) {
-      buttonNavigator.onRelease({right, right}, [this] { changeTab(adjacentReaderDrawerTab(state.tab, true)); });
-      buttonNavigator.onRelease({left, left}, [this] { changeTab(adjacentReaderDrawerTab(state.tab, false)); });
+      buttonNavigator.onPress({right, right}, [this] { changeTab(adjacentReaderDrawerTab(state.tab, true)); });
+      buttonNavigator.onPress({left, left}, [this] { changeTab(adjacentReaderDrawerTab(state.tab, false)); });
       buttonNavigator.onContinuous({right, right}, [this] { changeTab(adjacentReaderDrawerTab(state.tab, true)); });
       buttonNavigator.onContinuous({left, left}, [this] { changeTab(adjacentReaderDrawerTab(state.tab, false)); });
     }

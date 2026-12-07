@@ -6,9 +6,10 @@ class GfxRenderer;
 // stages, while the framebuffer is available and before painting page contents.
 class BookLoadingFeedback {
   bool pending = false;
+  unsigned long startMs = 0;
 
  public:
-  void start() { pending = true; }
+  void start();
   void finish() { pending = false; }
   bool showIfPending(GfxRenderer& renderer);
   void showIndexing(GfxRenderer& renderer);

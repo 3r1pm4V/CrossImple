@@ -44,9 +44,17 @@ constexpr VoiceMeta kVoices[] = {
 constexpr const char* kLexiconFile = "/voices/lex_en.bin";
 constexpr int kStreamIds = VTTS_TEXT_MAX_IDS;
 constexpr int kChunkFrames = 128;
-constexpr int kFirstChunkFrames = 16;
+constexpr int kFirstChunkFrames = 12;
 constexpr size_t kFastScratchBytes = 40 * 1024;
 constexpr size_t kMinInternalFree = 48 * 1024;
+constexpr size_t kPcmRingSamples = 64 * 1024;  // 128 KB PSRAM (~4 s at 16 kHz mono)
+constexpr size_t kTtsMaxIn = 1024;
+
+uint8_t* allocPsramAligned(const size_t bytes, const bool zero = false) {
+  auto* ptr = static_cast<uint8_t*>(heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (ptr && zero) std::memset(ptr, 0, bytes);
+  return ptr;
+}
 
 uint8_t* readSdFileToPsram(const char* path, size_t& outSize, const std::atomic<bool>& stop) {
   outSize = 0;
@@ -57,7 +65,7 @@ uint8_t* readSdFileToPsram(const char* path, size_t& outSize, const std::atomic<
     f.close();
     return nullptr;
   }
-  uint8_t* buf = static_cast<uint8_t*>(heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  uint8_t* buf = allocPsramAligned(sz);
   if (!buf) {
     f.close();
     return nullptr;
@@ -77,23 +85,62 @@ uint8_t* readSdFileToPsram(const char* path, size_t& outSize, const std::atomic<
   return buf;
 }
 
-constexpr size_t kTtsMaxIn = 256;
+struct PcmRing {
+  int16_t* data = nullptr;
+  size_t capacity = 0;
+  std::atomic<size_t> head{0};
+  std::atomic<size_t> tail{0};
+  std::atomic<bool> synthDone{false};
+  std::atomic<bool> flushReq{false};
+  std::atomic<bool> flushDone{false};
+  std::atomic<bool> outError{false};
+  std::atomic<bool> outRunning{false};
 
-struct TtsStreamCtx {
+  size_t availableRead() const {
+    const size_t h = head.load(std::memory_order_acquire);
+    const size_t t = tail.load(std::memory_order_relaxed);
+    return (h >= t) ? (h - t) : (capacity - t + h);
+  }
+
+  size_t availableWrite() const {
+    return capacity - 1 - availableRead();
+  }
+
+  size_t push(const int16_t* src, size_t count) {
+    const size_t avail = availableWrite();
+    const size_t n = std::min(count, avail);
+    if (n == 0) return 0;
+    size_t h = head.load(std::memory_order_relaxed);
+    const size_t first = std::min(n, capacity - h);
+    std::memcpy(data + h, src, first * sizeof(int16_t));
+    if (n > first) {
+      std::memcpy(data, src + first, (n - first) * sizeof(int16_t));
+    }
+    head.store((h + n) % capacity, std::memory_order_release);
+    return n;
+  }
+
+  size_t pop(int16_t* dst, size_t maxCount) {
+    const size_t avail = availableRead();
+    const size_t n = std::min(maxCount, avail);
+    if (n == 0) return 0;
+    size_t t = tail.load(std::memory_order_relaxed);
+    const size_t first = std::min(n, capacity - t);
+    std::memcpy(dst, data + t, first * sizeof(int16_t));
+    if (n > first) {
+      std::memcpy(dst + first, data, (n - first) * sizeof(int16_t));
+    }
+    tail.store((t + n) % capacity, std::memory_order_release);
+    return n;
+  }
+};
+
+struct TtsOutTaskCtx {
   MetalioTtsService* service = nullptr;
-  vtts_model* model = nullptr;
-  uint8_t* arena = nullptr;
-  size_t arenaBytes = 0;
-  int16_t* mono16k = nullptr;
+  PcmRing* ring = nullptr;
   metalioPlayback::Output* output = nullptr;
-  float lengthScale = 1.0f;
-  float gainLinear = 1.0f;
-  uint32_t stepQ16 = 0x10000u;
-  uint32_t phaseQ16 = 0;
-  int16_t prevSample = 0;
+  int16_t* popBuf = nullptr;
   bool ampOn = false;
-  bool aborted = false;
-  int chunks = 0;
 
   void setAmp(bool on) {
     if (ampOn == on) return;
@@ -101,27 +148,79 @@ struct TtsStreamCtx {
   }
 };
 
+void ttsOutTaskEntry(void* arg) {
+  auto* outCtx = static_cast<TtsOutTaskCtx*>(arg);
+  auto* svc = outCtx->service;
+  auto* ring = outCtx->ring;
+  while (!svc->isStopRequested() && !ring->outError.load()) {
+    if (svc->isPaused()) {
+      outCtx->setAmp(false);
+      if (ring->synthDone.load(std::memory_order_acquire) && ring->availableRead() == 0) {
+        break;
+      }
+      vTaskDelay(pdMS_TO_TICKS(25));
+      continue;
+    }
+
+    const size_t n = ring->pop(outCtx->popBuf, kTtsMaxIn);
+    if (n > 0) {
+      outCtx->setAmp(true);
+      if (!outCtx->output->play(outCtx->popBuf, n, svc->speed(), svc->volume())) {
+        ring->outError.store(true);
+        break;
+      }
+      continue;
+    }
+
+    if (ring->flushReq.load(std::memory_order_acquire)) {
+      if (!outCtx->output->flush(svc->volume()) || !outCtx->output->drainSilence()) {
+        ring->outError.store(true);
+        break;
+      }
+      outCtx->setAmp(false);
+      ring->flushReq.store(false, std::memory_order_release);
+      ring->flushDone.store(true, std::memory_order_release);
+      continue;
+    }
+
+    if (ring->synthDone.load(std::memory_order_acquire)) {
+      break;
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+  outCtx->setAmp(false);
+  ring->outRunning.store(false, std::memory_order_release);
+  vTaskDelete(nullptr);
+}
+
+struct TtsStreamCtx {
+  MetalioTtsService* service = nullptr;
+  vtts_model* model = nullptr;
+  uint8_t* arena = nullptr;
+  size_t arenaBytes = 0;
+  int16_t* mono16k = nullptr;
+  PcmRing* ring = nullptr;
+  float lengthScale = 1.0f;
+  float gainLinear = 1.0f;
+  uint32_t stepQ16 = 0x10000u;
+  uint32_t phaseQ16 = 0;
+  int16_t prevSample = 0;
+  bool aborted = false;
+  int chunks = 0;
+};
+
 int onVttsPcm(const float* pcm, long count, void* user) {
   auto* ctx = static_cast<TtsStreamCtx*>(user);
   auto* svc = ctx->service;
-  if (!svc->isActive() || svc->isStopRequested()) {
+  auto* ring = ctx->ring;
+  if (!svc->isActive() || svc->isStopRequested() || ring->outError.load()) {
     ctx->aborted = true;
     return 1;
   }
 
-  while (svc->isPaused()) {
-    ctx->setAmp(false);
-    vTaskDelay(pdMS_TO_TICKS(30));
-    if (!svc->isActive() || svc->isStopRequested()) {
-      ctx->aborted = true;
-      return 1;
-    }
-  }
-  ctx->setAmp(true);
-
   long idx = 0;
   while (idx < count) {
-    if (!svc->isActive() || svc->isStopRequested()) {
+    if (!svc->isActive() || svc->isStopRequested() || ring->outError.load()) {
       ctx->aborted = true;
       return 1;
     }
@@ -148,12 +247,20 @@ int onVttsPcm(const float* pcm, long count, void* user) {
       }
     }
 
-    if (!ctx->output->play(ctx->mono16k, outCount, svc->speed(), svc->volume())) {
-      ctx->aborted = true;
-      return 1;
+    size_t pushed = 0;
+    while (pushed < outCount) {
+      if (!svc->isActive() || svc->isStopRequested() || ring->outError.load()) {
+        ctx->aborted = true;
+        return 1;
+      }
+      const size_t n = ring->push(ctx->mono16k + pushed, outCount - pushed);
+      pushed += n;
+      if (pushed < outCount) {
+        vTaskDelay(pdMS_TO_TICKS(15));
+      }
     }
-    vTaskDelay(1);
   }
+  vTaskDelay(1);
   return 0;
 }
 
@@ -275,10 +382,12 @@ bool MetalioTtsService::start(const std::string& pageText) {
   // Publish liveness before creation. The worker may finish before creation returns.
   taskRunning_.store(true);
 
-  BaseType_t created = xTaskCreatePinnedToCoreWithCaps(taskEntry, "metalio_tts", 16384, this, tskIDLE_PRIORITY + 2,
-                                                       nullptr, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  // Pin synthesis to Core 0 so it runs in parallel with vtts_par (Core 1) and
+  // avoids starving the UI/render loop on Core 1.
+  BaseType_t created = xTaskCreatePinnedToCoreWithCaps(taskEntry, "metalio_tts", 20480, this, tskIDLE_PRIORITY + 2,
+                                                       nullptr, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (created != pdPASS) {
-    created = xTaskCreatePinnedToCore(taskEntry, "metalio_tts", 16384, this, tskIDLE_PRIORITY + 2, nullptr, 1);
+    created = xTaskCreatePinnedToCore(taskEntry, "metalio_tts", 20480, this, tskIDLE_PRIORITY + 2, nullptr, 0);
   }
   if (created != pdPASS) {
     taskRunning_.store(false);
@@ -316,10 +425,10 @@ void MetalioTtsService::runTask() {
     return;
   }
 
-  auto* model = static_cast<vtts_model*>(heap_caps_calloc(1, sizeof(vtts_model), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  auto* ws = static_cast<vtts_text_ws*>(heap_caps_calloc(1, sizeof(vtts_text_ws), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  auto* model = reinterpret_cast<vtts_model*>(allocPsramAligned(sizeof(vtts_model), true));
+  auto* ws = reinterpret_cast<vtts_text_ws*>(allocPsramAligned(sizeof(vtts_text_ws), true));
   const size_t rtBytes = vtts_runtime_bytes();
-  uint8_t* rtBuf = rtBytes > 0 ? static_cast<uint8_t*>(heap_caps_malloc(rtBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) : nullptr;
+  uint8_t* rtBuf = rtBytes > 0 ? allocPsramAligned(rtBytes, true) : nullptr;
 
   size_t lexSize = 0;
   uint8_t* lexBuf = nullptr;
@@ -336,6 +445,8 @@ void MetalioTtsService::runTask() {
   size_t arenaBytes = 0;
   uint8_t* fastScratch = nullptr;
   int16_t* mono16k = nullptr;
+  int16_t* outPopBuf = nullptr;
+  int16_t* ringBuf = nullptr;
   int16_t* sonicBuf = nullptr;
   int32_t* i2sOut = nullptr;
   bool parOk = false;
@@ -346,6 +457,8 @@ void MetalioTtsService::runTask() {
     vtts_runtime_bind(nullptr, 0);
     if (i2sOut) heap_caps_free(i2sOut);
     if (sonicBuf) heap_caps_free(sonicBuf);
+    if (ringBuf) heap_caps_free(ringBuf);
+    if (outPopBuf) heap_caps_free(outPopBuf);
     if (mono16k) heap_caps_free(mono16k);
     if (fastScratch) heap_caps_free(fastScratch);
     if (arena) heap_caps_free(arena);
@@ -376,7 +489,7 @@ void MetalioTtsService::runTask() {
   }
 
   arenaBytes = vtts_stream_arena_bytes(model, kStreamIds, kChunkFrames);
-  arena = arenaBytes > 0 ? static_cast<uint8_t*>(heap_caps_malloc(arenaBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) : nullptr;
+  arena = arenaBytes > 0 ? allocPsramAligned(arenaBytes) : nullptr;
   if (!arena) {
     setErr("TTS out of PSRAM");
     cleanupAll();
@@ -388,14 +501,17 @@ void MetalioTtsService::runTask() {
 
   if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= kFastScratchBytes + kMinInternalFree &&
       heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= kFastScratchBytes) {
-    fastScratch = static_cast<uint8_t*>(heap_caps_malloc(kFastScratchBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    fastScratch = static_cast<uint8_t*>(
+        heap_caps_aligned_alloc(16, kFastScratchBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     if (fastScratch) vtts_set_fast_scratch(fastScratch, kFastScratchBytes);
   }
 
-  mono16k = static_cast<int16_t*>(heap_caps_malloc(kTtsMaxIn * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  sonicBuf = static_cast<int16_t*>(heap_caps_malloc(kTtsMaxIn * 4 * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  i2sOut = static_cast<int32_t*>(heap_caps_malloc(kTtsMaxIn * 4 * 2 * sizeof(int32_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!mono16k || !sonicBuf || !i2sOut) {
+  mono16k = reinterpret_cast<int16_t*>(allocPsramAligned(kTtsMaxIn * 2 * sizeof(int16_t)));
+  outPopBuf = reinterpret_cast<int16_t*>(allocPsramAligned(kTtsMaxIn * sizeof(int16_t)));
+  ringBuf = reinterpret_cast<int16_t*>(allocPsramAligned(kPcmRingSamples * sizeof(int16_t)));
+  sonicBuf = reinterpret_cast<int16_t*>(allocPsramAligned(kTtsMaxIn * 4 * sizeof(int16_t)));
+  i2sOut = reinterpret_cast<int32_t*>(allocPsramAligned(kTtsMaxIn * 4 * 2 * sizeof(int32_t)));
+  if (!mono16k || !outPopBuf || !ringBuf || !sonicBuf || !i2sOut) {
     setErr("TTS out of PSRAM");
     cleanupAll();
     return;
@@ -420,13 +536,39 @@ void MetalioTtsService::runTask() {
   metalioPlayback::Output output(freeink::metalio::audioChannel(this, false), 1, sonicBuf, i2sOut,
                                  kTtsMaxIn * 4, stopRequested_);
 
+  PcmRing ring;
+  ring.data = ringBuf;
+  ring.capacity = kPcmRingSamples;
+  ring.outRunning.store(true);
+
+  TtsOutTaskCtx outCtx{};
+  outCtx.service = this;
+  outCtx.ring = &ring;
+  outCtx.output = &output;
+  outCtx.popBuf = outPopBuf;
+
+  BaseType_t outCreated = xTaskCreatePinnedToCoreWithCaps(ttsOutTaskEntry, "metalio_tts_out", 6144, &outCtx,
+                                                          tskIDLE_PRIORITY + 4, nullptr, 0,
+                                                          MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (outCreated != pdPASS) {
+    outCreated = xTaskCreatePinnedToCore(ttsOutTaskEntry, "metalio_tts_out", 6144, &outCtx,
+                                         tskIDLE_PRIORITY + 4, nullptr, 0);
+  }
+  if (outCreated != pdPASS) {
+    ring.outRunning.store(false);
+    freeink::metalio::releaseAudio(this, false);
+    setErr("TTS output task failed");
+    cleanupAll();
+    return;
+  }
+
   TtsStreamCtx ctx{};
   ctx.service = this;
   ctx.model = model;
   ctx.arena = arena;
   ctx.arenaBytes = arenaBytes;
   ctx.mono16k = mono16k;
-  ctx.output = &output;
+  ctx.ring = &ring;
   ctx.lengthScale = vMeta.calibration;
   ctx.gainLinear = std::pow(10.0f, vMeta.gainDb / 20.0f);
   ctx.stepQ16 = static_cast<uint32_t>((static_cast<uint64_t>(model->sample_rate) << 16) / freeink::metalio::AUDIO_RATE);
@@ -437,7 +579,7 @@ void MetalioTtsService::runTask() {
 
   loading_.store(false);
 
-  while (!stopRequested_.load() && active_.load()) {
+  while (!stopRequested_.load() && active_.load() && !ring.outError.load()) {
     std::string text;
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -449,22 +591,24 @@ void MetalioTtsService::runTask() {
       ctx.aborted = false;
       ctx.chunks = 0;
       vtts_text_to_ids_ex(text.c_str(), ws, &opts, onVttsIds, &ctx);
-      while (!ctx.aborted && paused_.load() && !stopRequested_.load()) {
-        ctx.setAmp(false);
-        vTaskDelay(pdMS_TO_TICKS(30));
-      }
-      if (!ctx.aborted && !stopRequested_.load()) {
-        ctx.setAmp(true);
-        if (!output.flush(volume_.load()) || !output.drainSilence()) ctx.aborted = true;
+      if (!ctx.aborted && !stopRequested_.load() && !ring.outError.load()) {
+        ring.flushDone.store(false, std::memory_order_release);
+        ring.flushReq.store(true, std::memory_order_release);
+        while (!ring.flushDone.load(std::memory_order_acquire) && !stopRequested_.load() &&
+               ring.outRunning.load(std::memory_order_acquire)) {
+          vTaskDelay(pdMS_TO_TICKS(15));
+        }
+        if (ring.outError.load()) ctx.aborted = true;
       }
     }
 
-    if (stopRequested_.load() || !active_.load() || ctx.aborted) break;
+    if (stopRequested_.load() || !active_.load() || ctx.aborted || ring.outError.load()) break;
 
     pageFinished_.store(true);
     // Wait up to 10 seconds for EpubReaderActivity to turn page / load next chapter & queue text.
     const unsigned long waitStart = millis();
-    while (!hasNextPage_.load() && !stopRequested_.load() && active_.load() && (millis() - waitStart < 10000)) {
+    while (!hasNextPage_.load() && !stopRequested_.load() && active_.load() && !ring.outError.load() &&
+           (millis() - waitStart < 10000)) {
       vTaskDelay(pdMS_TO_TICKS(20));
     }
     if (!hasNextPage_.exchange(false)) break;
@@ -474,11 +618,13 @@ void MetalioTtsService::runTask() {
     nextText_.clear();
   }
 
-  if (stopRequested_.load() || ctx.aborted) ctx.setAmp(false);
-  output.drainSilence();
+  ring.synthDone.store(true, std::memory_order_release);
+  while (ring.outRunning.load(std::memory_order_acquire)) {
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
   freeink::metalio::releaseAudio(this, false);
   output.discard();
-  if (ctx.aborted && !stopRequested_.load()) setErr("TTS playback failed");
+  if ((ctx.aborted || ring.outError.load()) && !stopRequested_.load()) setErr("TTS playback failed");
   cleanupAll();
 }
 

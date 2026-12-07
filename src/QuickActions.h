@@ -293,6 +293,13 @@ inline Trigger triggerForSetting(uint8_t CrossPointSettings::* member) {
 }
 
 inline void settingChanged(CrossPointSettings& settings, uint8_t CrossPointSettings::* member) {
+#if FREEINK_DEVICE_METALIO_EINK4
+  if (BoardConfig::isMetalioEInk4() &&
+      (member == &CrossPointSettings::sideButtonLayout || member == &CrossPointSettings::longPressButtonBehavior)) {
+    settings.applyMetalioSideButtonSettings();
+    return;
+  }
+#endif
   const Trigger trigger = triggerForSetting(member);
   if (trigger == Trigger::None) return;
   const bool selected = trigger == Trigger::LongBack || trigger == Trigger::LongMenu

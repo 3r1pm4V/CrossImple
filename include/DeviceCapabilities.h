@@ -8,6 +8,18 @@
 // so a failed touch probe on another device cannot advertise front buttons.
 inline constexpr bool deviceHasFrontButtons() { return !CROSSINK_APP_CAP_TOUCH; }
 
+// Metalio has a touchscreen but deliberately mirrors X4 Classic's four-key
+// footer. The registered footer hitboxes provide Back/Confirm/Left/Right while
+// still reserving layout space, so they never cover page content.
+inline bool deviceUsesFrontButtonHints(const HalGPIO& gpio) {
+#if FREEINK_DEVICE_METALIO_EINK4
+  (void)gpio;
+  return true;
+#else
+  return !gpio.hasTouch();
+#endif
+}
+
 // Picco's physical slide switch locks screen input across the whole app.
 inline constexpr bool deviceUsesGlobalTouchscreenLock() { return false; }
 

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "RecentBooksStore.h"
+#include "DeviceCapabilities.h"
 #include "components/TouchRegistry.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
@@ -401,7 +402,7 @@ void RoundedRaffTheme::drawList(const GfxRenderer& renderer, Rect rect, int item
 
 void RoundedRaffTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                        const char* btn4, const bool allowInvertedText) const {
-  if (gpio.hasTouch()) return;
+  if (!deviceUsesFrontButtonHints(gpio)) return;
 
   const GfxRenderer::Orientation origOrientation = renderer.getOrientation();
   const bool invertText = allowInvertedText && origOrientation == GfxRenderer::Orientation::PortraitInverted;
@@ -425,8 +426,29 @@ void RoundedRaffTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, 
   const bool backDisabled = (leftOuterLabel == nullptr || leftOuterLabel[0] == '\0');
   const int leftGroupX = sidePadding;
   const int rightGroupX = leftGroupX + groupWidth + groupGap;
+#if FREEINK_DEVICE_METALIO_EINK4
+  const int hitTop = std::max(0, outlineY - 12);
+  const int hitHeight = pageHeight - hitTop;
+  const int hitBackX = 0;
+  const int hitBackW = leftGroupX + groupWidth / 2;
+  const int hitConfirmW = groupWidth - groupWidth / 2 + groupGap / 2;
+  const int hitLeftX = rightGroupX - groupGap / 2;
+  const int hitLeftW = groupWidth / 2 + groupGap / 2;
+  const int hitRightW = pageWidth - (rightGroupX + groupWidth / 2);
+#else
+  const int hitTop = outlineY;
+  const int hitHeight = hintHeight;
+  const int hitBackX = leftGroupX;
+  const int hitBackW = groupWidth / 2;
+  const int hitConfirmW = groupWidth - groupWidth / 2;
+  const int hitLeftX = rightGroupX;
+  const int hitLeftW = groupWidth / 2;
+  const int hitRightW = groupWidth - groupWidth / 2;
+#endif
   if (!backDisabled) {
-    TouchRegistry::getInstance().add(Rect{leftGroupX, outlineY, groupWidth / 2, hintHeight}, HalGPIO::BTN_BACK,
+    TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(
+                                         renderer, Rect{hitBackX, hitTop, hitBackW, hitHeight},
+                                         origOrientation), HalGPIO::BTN_BACK,
                                      TouchRegistry::Button);
   }
   const std::string backLabel = backDisabled ? "" : std::string(leftOuterLabel);
@@ -435,17 +457,21 @@ void RoundedRaffTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, 
   const std::string upText = (rightInnerLabel && rightInnerLabel[0] != '\0') ? std::string(rightInnerLabel) : "";
   const std::string downText = (rightOuterLabel && rightOuterLabel[0] != '\0') ? std::string(rightOuterLabel) : "";
   if (!selectText.empty()) {
-    TouchRegistry::getInstance().add(
-        Rect{leftGroupX + groupWidth / 2, outlineY, groupWidth - groupWidth / 2, hintHeight}, HalGPIO::BTN_CONFIRM,
+    TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(
+        renderer, Rect{leftGroupX + groupWidth / 2, hitTop, hitConfirmW, hitHeight},
+        origOrientation), HalGPIO::BTN_CONFIRM,
         TouchRegistry::Button);
   }
   if (!upText.empty()) {
-    TouchRegistry::getInstance().add(Rect{rightGroupX, outlineY, groupWidth / 2, hintHeight}, HalGPIO::BTN_LEFT,
+    TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(
+                                         renderer, Rect{hitLeftX, hitTop, hitLeftW, hitHeight},
+                                         origOrientation), HalGPIO::BTN_LEFT,
                                      TouchRegistry::Button);
   }
   if (!downText.empty()) {
-    TouchRegistry::getInstance().add(
-        Rect{rightGroupX + groupWidth / 2, outlineY, groupWidth - groupWidth / 2, hintHeight}, HalGPIO::BTN_RIGHT,
+    TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(
+        renderer, Rect{rightGroupX + groupWidth / 2, hitTop, hitRightW, hitHeight},
+        origOrientation), HalGPIO::BTN_RIGHT,
         TouchRegistry::Button);
   }
 

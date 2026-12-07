@@ -381,8 +381,13 @@ void SettingsActivity::rebuildSettingsLists() {
   controlsTapsGesturesSettings = buildControlsTapsGesturesSettingsList(allSettings);
   controlsTwoFingerSwipeSettings = buildControlsTwoFingerSwipeSettingsList(allSettings);
   controlsEdgeGestureSettings = buildControlsEdgeGestureSettingsList(allSettings);
+#if FREEINK_DEVICE_METALIO_EINK4
+  const bool isMetalio = BoardConfig::isMetalioEInk4();
+#else
+  const bool isMetalio = false;
+#endif
   const size_t expectedSideButtonCount =
-      controlsSideButtonBaseCount + (hasSideButtonChordSetting(allSettings) ? 1u : 0u);
+      isMetalio ? 3u : (controlsSideButtonBaseCount + (hasSideButtonChordSetting(allSettings) ? 1u : 0u));
   const bool hasFrontButtons = deviceHasFrontButtons();
   // Capability is constant for a given target; keep both device paths.
   // cppcheck-suppress knownConditionTrueFalse
@@ -392,23 +397,30 @@ void SettingsActivity::rebuildSettingsLists() {
   controlsSideButtonSettings = buildControlsSideButtonSettingsList(allSettings);
 
   // Front Buttons and Menu Navigation are both absent from touch-device menus.
-  const size_t expectedControlsCount = controlsParentBaseCount +
-                                       // cppcheck-suppress knownConditionTrueFalse
-                                       (hasFrontButtons ? 2u : 0u) + (gpio.hasHomeKey() ? 1u : 0u) +
-                                       (hasSettingByName(allSettings, StrId::STR_VIBRATION) ? 1u : 0u) +
-                                       (hasSettingByName(allSettings, StrId::STR_HAPTIC_INTENSITY) ? 1u : 0u) +
-                                       (hasSettingByName(allSettings, StrId::STR_PILL_BUTTON_LEFT) ? 1u : 0u) +
-                                       (hasSettingByName(allSettings, StrId::STR_PILL_BUTTON_RIGHT) ? 1u : 0u) +
-                                       (hasSettingByName(allSettings, StrId::STR_AI_BUTTON) ? 1u : 0u) +
-                                       (hasSettingByName(allSettings, StrId::STR_TILT_PAGE_TURN) ? 1u : 0u) +
-                                       (hasSettingByName(allSettings, StrId::STR_TILT_PAGE_TURN_DIRECTION) ? 1u : 0u) +
-                                       (hasSettingByName(allSettings, StrId::STR_TILT_NEXT_PAGE_ONLY) ? 1u : 0u) +
-                                       (hasSettingByName(allSettings, StrId::STR_NEXT_PAGE) ? 1u : 0u);
+  const size_t expectedControlsCount =
+      isMetalio ? (2u + (gpio.hasHomeKey() ? 1u : 0u) +
+                   (hasSettingByName(allSettings, StrId::STR_PILL_BUTTON_LEFT) ? 1u : 0u) +
+                   (hasSettingByName(allSettings, StrId::STR_PILL_BUTTON_RIGHT) ? 1u : 0u) +
+                   (hasSettingByName(allSettings, StrId::STR_VIBRATION) ? 1u : 0u) +
+                   (hasSettingByName(allSettings, StrId::STR_HAPTIC_INTENSITY) ? 1u : 0u) +
+                   (hasSettingByName(allSettings, StrId::STR_TILT_PAGE_TURN) ? 1u : 0u) +
+                   (hasSettingByName(allSettings, StrId::STR_NEXT_PAGE) ? 1u : 0u))
+                : (controlsParentBaseCount +
+                   // cppcheck-suppress knownConditionTrueFalse
+                   (hasFrontButtons ? 2u : 0u) + (gpio.hasHomeKey() ? 1u : 0u) +
+                   (hasSettingByName(allSettings, StrId::STR_VIBRATION) ? 1u : 0u) +
+                   (hasSettingByName(allSettings, StrId::STR_HAPTIC_INTENSITY) ? 1u : 0u) +
+                   (hasSettingByName(allSettings, StrId::STR_TILT_PAGE_TURN) ? 1u : 0u) +
+                   (hasSettingByName(allSettings, StrId::STR_TILT_PAGE_TURN_DIRECTION) ? 1u : 0u) +
+                   (hasSettingByName(allSettings, StrId::STR_TILT_NEXT_PAGE_ONLY) ? 1u : 0u) +
+                   (hasSettingByName(allSettings, StrId::STR_NEXT_PAGE) ? 1u : 0u));
   // cppcheck-suppress knownConditionTrueFalse
   const size_t expectedFrontButtonCount = hasFrontButtons ? controlsFrontButtonCount : 0u;
+  const size_t expectedHomeButtonCount = isMetalio ? 3u : controlsHomeButtonCount;
   if (controlsSettings.size() != expectedControlsCount ||
-      (gpio.hasHomeKey() && controlsHomeButtonSettings.size() != controlsHomeButtonCount) ||
-      controlsPowerSettings.size() < controlsPowerMinCount || controlsPowerSettings.size() > controlsPowerMaxCount ||
+      (gpio.hasHomeKey() && controlsHomeButtonSettings.size() != expectedHomeButtonCount) ||
+      controlsPowerSettings.size() < (isMetalio ? 2u : controlsPowerMinCount) ||
+      controlsPowerSettings.size() > controlsPowerMaxCount ||
       controlsFrontButtonSettings.size() != expectedFrontButtonCount ||
       controlsSideButtonSettings.size() != expectedSideButtonCount) {
     LOG_ERR("SET", "Unexpected controls menu counts: controls=%u/%u home=%u power=%u front=%u side=%u",
@@ -1348,8 +1360,13 @@ void SettingsActivity::loop() {
       (isFileBrowserView() || classicNavigation) ? ButtonNavigator::getPreviousButtons() : std::array{up, up};
   const auto nextButtons =
       (isFileBrowserView() || classicNavigation) ? ButtonNavigator::getNextButtons() : std::array{down, down};
-  buttonNavigator.onRelease(nextButtons, [&] { navigateRows(true); });
-  buttonNavigator.onRelease(previousButtons, [&] { navigateRows(false); });
+  if (isFileBrowserView() || classicNavigation) {
+    buttonNavigator.onRelease(nextButtons, [&] { navigateRows(true); });
+    buttonNavigator.onRelease(previousButtons, [&] { navigateRows(false); });
+  } else {
+    buttonNavigator.onPressAndContinuous(nextButtons, [&] { navigateRows(true); });
+    buttonNavigator.onPressAndContinuous(previousButtons, [&] { navigateRows(false); });
+  }
 
   if (!isFileBrowserView()) {
     const auto changeCategory = [this, &hasChangedCategory](const bool forward) {
@@ -1363,14 +1380,10 @@ void SettingsActivity::loop() {
       buttonNavigator.onNextContinuous([&] { changeCategory(true); });
       buttonNavigator.onPreviousContinuous([&] { changeCategory(false); });
     } else {
-      buttonNavigator.onContinuous(nextButtons, [&] { navigateRows(true); });
-      buttonNavigator.onContinuous(previousButtons, [&] { navigateRows(false); });
       const auto left = mappedInput.menuButton(MappedInputManager::Button::Left);
       const auto right = mappedInput.menuButton(MappedInputManager::Button::Right);
-      buttonNavigator.onRelease({right, right}, [&] { changeCategory(true); });
-      buttonNavigator.onRelease({left, left}, [&] { changeCategory(false); });
-      buttonNavigator.onContinuous({right, right}, [&] { changeCategory(true); });
-      buttonNavigator.onContinuous({left, left}, [&] { changeCategory(false); });
+      buttonNavigator.onPressAndContinuous({right, right}, [&] { changeCategory(true); });
+      buttonNavigator.onPressAndContinuous({left, left}, [&] { changeCategory(false); });
     }
   }
 

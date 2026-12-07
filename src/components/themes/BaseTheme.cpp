@@ -155,7 +155,7 @@ void BaseTheme::drawProgressBar(const GfxRenderer& renderer, Rect rect, const si
 
 void BaseTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                 const char* btn4, const bool allowInvertedText) const {
-  if (gpio.hasTouch()) return;
+  if (!deviceUsesFrontButtonHints(gpio)) return;
 
   const GfxRenderer::Orientation orig_orientation = renderer.getOrientation();
   const bool invertText = allowInvertedText && orig_orientation == GfxRenderer::Orientation::PortraitInverted;
@@ -169,7 +169,11 @@ void BaseTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const c
   const int textYOffset = std::max(1, (buttonHeight - renderer.getTextHeight(UI_10_FONT_ID)) / 2);
   // Keyed to the portrait panel width: the 528-wide X3 gets more spacing than
   // the 480-wide boards (X4, X4 Pro, and the other 800x480 panels).
+#if FREEINK_DEVICE_METALIO_EINK4
+  constexpr int narrowButtonPositions[] = {16, 130, 244, 358};
+#else
   constexpr int narrowButtonPositions[] = {25, 130, 245, 350};
+#endif
   constexpr int wideButtonPositions[] = {38, 154, 268, 384};
   const int* buttonPositions = renderer.getScreenWidth() >= 528 ? wideButtonPositions : narrowButtonPositions;
   const char* labels[] = {btn1, btn2, btn3, btn4};
@@ -177,7 +181,15 @@ void BaseTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const c
   for (int i = 0; i < 4; i++) {
     const int x = UITheme::getHintSafeX(renderer, buttonPositions[i], buttonWidth);
     if (labels[i] != nullptr && labels[i][0] != '\0') {
-      TouchRegistry::getInstance().add(Rect{x, pageHeight - buttonY, buttonWidth, buttonHeight}, i,
+#if FREEINK_DEVICE_METALIO_EINK4
+      const int hitLeft = (i == 0) ? 0 : (x - 4);
+      const int hitRight = (i == 3) ? renderer.getScreenWidth() : (x + buttonWidth + 4);
+      const int hitTop = std::max(0, pageHeight - buttonY - 12);
+      const Rect hitRect{hitLeft, hitTop, hitRight - hitLeft, pageHeight - hitTop};
+#else
+      const Rect hitRect{x, pageHeight - buttonY, buttonWidth, buttonHeight};
+#endif
+      TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(renderer, hitRect, orig_orientation), i,
                                        TouchRegistry::Button);
       renderer.fillRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, false);
       renderer.drawRect(x, pageHeight - buttonY, buttonWidth, buttonHeight);

@@ -132,6 +132,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "util/ButtonNavigator.h"
 #include "util/ButtonShortcutController.h"
 #include "util/FrontlightSchedule.h"
+#include "util/HomeButtonInput.h"
 #include "util/ScreenshotUtil.h"
 #include "util/SleepWakePolicy.h"
 #include "util/TaskWatchdog.h"
@@ -143,19 +144,22 @@ FontDecompressor fontDecompressor;
 SdCardFontSystem sdFontSystem;
 FontCacheManager fontCacheManager(renderer.getFontMap(), renderer.getSdCardFonts());
 static unsigned long allowSleepAt = 0;
+static bool resetIdleTimerOnWake = false;
 static ButtonShortcutController buttonShortcutController;
-static unsigned long lastX4ProHomeKeyTapAt = 0;
-static bool x4ProHomeKeyTapPending = false;
+static HomeButtonInput homeButtonInput;
+static HomeButtonInput quickLockHomeButtonInput;
 // A held power button can span deep-sleep wake and the first main-loop frame.
 // Do not treat that wake gesture as an in-session shortcut until it has been released.
 static bool powerButtonReleasedSinceWake = false;
 // Wake can continue once its hold has been verified. Swallow the release that
 // ends that wake gesture so it cannot become an in-session button action.
 static bool wakePowerReleasePending = false;
+static bool longPowerButtonHandled = false;
+#if FREEINK_DEVICE_METALIO_EINK4 && !defined(SIMULATOR)
+static bool metalioResumePending = false;
+#endif
 
 namespace {
-constexpr unsigned long X4PRO_HOME_KEY_DOUBLE_TAP_MS = 300;
-
 struct QuickLockBadgeBackdrop {
   static constexpr int SIZE = 40;
   // A 40 px square can straddle at most six 1-bit framebuffer bytes per row.
@@ -621,8 +625,6 @@ bool startGlobalSyncProgress(const bool networkBootReady, const uint8_t readerOr
 }
 
 CrossPointSettings::SHORT_PWRBTN getPowerButtonAction() {
-  static bool longPowerButtonHandled = false;
-
   if (mappedInputManager.wasReleased(MappedInputManager::Button::Power)) {
     if (longPowerButtonHandled) {
       longPowerButtonHandled = false;
@@ -650,7 +652,8 @@ CrossPointSettings::SHORT_PWRBTN getPowerButtonAction() {
 
 void notifyQuickLockChanged() {
   const bool locked = buttonShortcutController.isQuickLocked();
-  x4ProHomeKeyTapPending = false;
+  homeButtonInput.reset();
+  quickLockHomeButtonInput.reset();
   mappedInputManager.clearInjectedReleases();
   LOG_DBG("MAIN", "Quick Lock %s", locked ? "enabled" : "disabled");
   if (locked) {
@@ -969,6 +972,14 @@ bool executeX4ProHomeButtonAction(const uint8_t action,
   return activityManager.handleShortcutAction(powerAction);
 }
 
+bool wasX4ProHomeKeyPressed() {
+#ifdef SIMULATOR
+  return false;
+#else
+  return gpio.wasHomeKeyPressed();
+#endif
+}
+
 bool wasX4ProHomeKeyTapped() {
 #ifdef SIMULATOR
   return simulatorHomeKeyInput.wasTapped();
@@ -1009,21 +1020,12 @@ bool handleX4ProHomeKeyQuickLockUnlock() {
     return false;
   }
 
-  const unsigned long now = millis();
-  if (x4ProHomeKeyTapPending && now - lastX4ProHomeKeyTapAt > X4PRO_HOME_KEY_DOUBLE_TAP_MS) {
-    x4ProHomeKeyTapPending = false;
+  const uint8_t action = quickLockHomeButtonInput.update(millis(), wasX4ProHomeKeyTapped(), wasX4ProHomeKeyLongPressed(),
+                                                         false, wasX4ProHomeKeyPressed(), 0, 1, 0, 0);
+  if (action == 1) {
+    return unlockX4ProHomeQuickLock(trigger);
   }
-  if (!wasX4ProHomeKeyTapped()) {
-    return false;
-  }
-  if (!x4ProHomeKeyTapPending) {
-    lastX4ProHomeKeyTapAt = now;
-    x4ProHomeKeyTapPending = true;
-    return true;
-  }
-
-  x4ProHomeKeyTapPending = false;
-  return unlockX4ProHomeQuickLock(trigger);
+  return wasX4ProHomeKeyTapped();
 }
 
 bool handleX4ProHomeKeyShortcuts() {
@@ -1033,19 +1035,12 @@ bool handleX4ProHomeKeyShortcuts() {
 
   // A modal owns Home too. Clear a pending single tap so a gesture started
   // while Quick Actions is open cannot fire after the popup closes.
-  if (activityManager.blocksGlobalInput()) {
-    const bool hadPendingTap = x4ProHomeKeyTapPending;
-    x4ProHomeKeyTapPending = false;
-    mappedInputManager.clearDeferredHomeGesture();
-    return hadPendingTap || wasX4ProHomeKeyTapped() || wasX4ProHomeKeyLongPressed();
-  }
-
   // Reader menus set the touchscreen override while they are active, which
   // intentionally lets Home work there. On a page, consume every Home edge
   // and discard a deferred single tap so nothing fires after it is re-enabled.
-  if (mappedInputManager.isHomeButtonLockedInReader()) {
-    const bool hadPendingTap = x4ProHomeKeyTapPending;
-    x4ProHomeKeyTapPending = false;
+  if (activityManager.blocksGlobalInput() || mappedInputManager.isHomeButtonLockedInReader()) {
+    const bool hadPendingTap = homeButtonInput.hasPending();
+    homeButtonInput.reset();
     mappedInputManager.clearDeferredHomeGesture();
     return hadPendingTap || wasX4ProHomeKeyTapped() || wasX4ProHomeKeyLongPressed();
   }
@@ -1053,47 +1048,37 @@ bool handleX4ProHomeKeyShortcuts() {
   // A lower-bezel swipe can report a capacitive Home tap as well. Let the
   // screen gesture win and cancel any delayed single-tap interpretation so it
   // cannot navigate Home after the list has already handled the swipe.
-  if (mappedInputManager.wasSwipe() != MappedInputManager::SwipeDir::None) {
-    x4ProHomeKeyTapPending = false;
+  const bool swiped = mappedInputManager.wasSwipe() != MappedInputManager::SwipeDir::None;
+  const bool tapped = wasX4ProHomeKeyTapped();
+  const bool held = wasX4ProHomeKeyLongPressed();
+  const uint8_t action = homeButtonInput.update(
+      millis(), tapped, held, swiped, wasX4ProHomeKeyPressed(), SETTINGS.homeButtonTapAction,
+      SETTINGS.homeButtonDoubleTapAction, SETTINGS.homeButtonLongPressAction, CrossPointSettings::IGNORE);
+  if (swiped) {
     mappedInputManager.clearDeferredHomeGesture();
     return false;
   }
-
-  const unsigned long now = millis();
-  bool completedPendingTap = false;
-  if (x4ProHomeKeyTapPending && now - lastX4ProHomeKeyTapAt > X4PRO_HOME_KEY_DOUBLE_TAP_MS) {
-    // A single-tap action must wait briefly so the reader does not navigate
-    // away before a second capacitive-key tap can be recognized.
-    x4ProHomeKeyTapPending = false;
-    if (SETTINGS.homeButtonTapAction == CrossPointSettings::HOME_BUTTON_BACK_HOME) {
-      // Keep reader menus and other overlays on their existing local Home route.
-      mappedInputManager.queueDeferredHomeGesture();
-    } else {
-      executeX4ProHomeButtonAction(SETTINGS.homeButtonTapAction, QuickLockTrigger::HomeTap);
-      completedPendingTap = true;
-    }
+  if (action == CrossPointSettings::IGNORE) {
+    return tapped;
   }
-
-  if (wasX4ProHomeKeyLongPressed()) {
-    // A hold is a separate gesture, not the second half of a double tap.
-    x4ProHomeKeyTapPending = false;
-    if (SETTINGS.homeButtonLongPressAction == CrossPointSettings::HOME_BUTTON_READER_MENU) {
-      return completedPendingTap;
-    }
-    executeX4ProHomeButtonAction(SETTINGS.homeButtonLongPressAction, QuickLockTrigger::HomeLongPress);
-    return true;
+  if (action == CrossPointSettings::HOME_BUTTON_BACK_HOME) {
+    // Keep reader menus and other overlays on their existing local Home route.
+    mappedInputManager.queueDeferredHomeGesture();
+    return false;
   }
-
-  if (!wasX4ProHomeKeyTapped()) return completedPendingTap;
-
-  if (!x4ProHomeKeyTapPending) {
-    lastX4ProHomeKeyTapAt = now;
-    x4ProHomeKeyTapPending = true;
-    return true;
+  if (held && action == CrossPointSettings::HOME_BUTTON_READER_MENU) {
+    return false;
   }
-
-  x4ProHomeKeyTapPending = false;
-  executeX4ProHomeButtonAction(SETTINGS.homeButtonDoubleTapAction, QuickLockTrigger::HomeDoubleTap);
+  const QuickLockTrigger trigger =
+      held ? QuickLockTrigger::HomeLongPress
+           : (SETTINGS.homeButtonDoubleTapAction != CrossPointSettings::IGNORE &&
+                      action == SETTINGS.homeButtonDoubleTapAction && !tapped
+                  ? QuickLockTrigger::HomeTap
+                  : (SETTINGS.homeButtonDoubleTapAction != CrossPointSettings::IGNORE &&
+                             action == SETTINGS.homeButtonDoubleTapAction
+                         ? QuickLockTrigger::HomeDoubleTap
+                         : QuickLockTrigger::HomeTap));
+  executeX4ProHomeButtonAction(action, trigger);
   return true;
 }
 }  // namespace
@@ -1193,6 +1178,8 @@ void mirrorWakeShortPressToNvs() {
 
 // Enter deep sleep mode
 void enterDeepSleep(bool fromTimeout) {
+  LOG_INF("SLP", "enterDeepSleep(fromTimeout=%d, fromReader=%d)", fromTimeout ? 1 : 0,
+          activityManager.isReaderActivity() ? 1 : 0);
 #if FREEINK_DEVICE_METALIO_EINK4
   const bool ttsStopped = MetalioTtsService::instance().stop();
   const bool playerStopped = MetalioAudioPlayer::instance().stop();
@@ -1219,16 +1206,14 @@ void enterDeepSleep(bool fromTimeout) {
   // a WiFi activity would otherwise silentRestart() here and reboot instead.
   deepSleepInProgress = true;
   Frontlight.setOutputSuspended(true);
-#if !FREEINK_DEVICE_X3
-  bleturner::beforeSleep(2000);
-#endif
   trustedtime::note();
   activityManager.goToSleep(fromTimeout);
+  LOG_INF("SLP", "goToSleep done");
 
   // Consolidated persistence and cleanup before shutting down storage.
   // Refreshes are synchronous; display.deepSleep() also finishes pending
   // display work and power-off, so an extra settle delay serves no purpose.
-  if (isQuickResumeSleep) {
+  if (isQuickResumeSleep || BoardConfig::isX4Classic()) {
     saveSleepFrameBuffer();
   } else if (Storage.exists(SLEEP_FRAME_FILE)) {
     // A stale Quick Resume frame must not replace the selected sleep screen during wake.
@@ -1243,17 +1228,63 @@ void enterDeepSleep(bool fromTimeout) {
   // can be written again until the next wake.
   BatteryDiagnosticLog::record(BatteryDiagnosticLog::Event::Sleep, BoardConfig::ACTIVE.name);
 
-  // All sleep-time file writes are complete. Stop SDMMC before the power path
-  // cuts peripheral rails and isolates the bus pads; SPI boards are a no-op.
+  // All sleep-time file writes are complete.
   libraryScanSleepToken.save(!library::libraryIndexNeedsRefresh());
 
   // Mirror wake setting to NVS before peripheral shutdown so flash writes don't
   // delay chip sleep after display is powered off.
   mirrorWakeShortPressToNvs();
 
+#if FREEINK_DEVICE_METALIO_EINK4 && !defined(SIMULATOR)
+  if (BoardConfig::isMetalioEInk4()) {
+    constexpr gpio_num_t kPowerPin = GPIO_NUM_3;
+    constexpr uint64_t kPowerOffDelayUs = 5ULL * 60 * 1000000;
+    constexpr unsigned long kPowerReleaseTimeoutMs = 4000;
+    // GPIO wake is level-triggered. Let the sleep gesture finish before arming it.
+    const auto releaseWaitStartedAt = millis();
+    while (gpio_get_level(kPowerPin) == 0) {
+      resetTaskWatchdogIfSubscribed();
+      if (millis() - releaseWaitStartedAt >= kPowerReleaseTimeoutMs) {
+        LOG_DBG("SLP", "Metalio sleep canceled while Power is held");
+        metalioResumePending = true;
+        return;
+      }
+      delay(10);
+    }
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    // InputWake::wait() leaves GPIO3's edge ISR enabled; disable its CPU
+    // interrupt before switching GPIO3 to LOW_LEVEL for light-sleep wakeup.
+    gpio_intr_disable(kPowerPin);
+    auto sleepResult = gpio_wakeup_enable(kPowerPin, GPIO_INTR_LOW_LEVEL);
+    if (sleepResult == ESP_OK) sleepResult = esp_sleep_enable_gpio_wakeup();
+    if (sleepResult == ESP_OK) sleepResult = esp_sleep_enable_timer_wakeup(kPowerOffDelayUs);
+    if (sleepResult == ESP_OK) {
+      LOG_INF("SLP", "Entering Metalio light sleep (5 min until power-off)");
+      sleepResult = esp_light_sleep_start();
+    }
+    const auto wakeCause = esp_sleep_get_wakeup_cause();
+    gpio_wakeup_disable(kPowerPin);
+    gpio_set_intr_type(kPowerPin, GPIO_INTR_ANYEDGE);
+    pinMode(static_cast<uint8_t>(kPowerPin), INPUT_PULLUP);
+    gpio_intr_enable(kPowerPin);
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    if (sleepResult != ESP_OK) {
+      LOG_ERR("SLP", "Metalio light sleep failed: %s", esp_err_to_name(sleepResult));
+    } else {
+      LOG_INF("SLP", "Woke from Metalio light sleep (cause=%d)", static_cast<int>(wakeCause));
+    }
+    if (sleepResult != ESP_OK || wakeCause != ESP_SLEEP_WAKEUP_TIMER) {
+      metalioResumePending = true;
+      return;
+    }
+  }
+#endif
+  display.deepSleep();
+#if !FREEINK_DEVICE_X3
+  bleturner::beforeSleep(2000);
+#endif
   Storage.shutdown();
   putTiltSensorToSleepForDeepSleep();
-  display.deepSleep();
   LOG_DBG("MAIN", "Entering deep sleep");
   powerManager.startDeepSleep(gpio);
 }
@@ -1575,7 +1606,7 @@ void setup() {
   const bool hasValidSleepFrame = resume == BootResume::SplashlessWake && isUc8279X3 && preflightSleepFrameBuffer();
   const bool shouldRestoreSleepFrame =
       resume == BootResume::SplashlessWake && (isUc8279X3 ? hasValidSleepFrame : Storage.exists(SLEEP_FRAME_FILE));
-  bool allowFastInitialReaderRefresh = false;
+  bool allowFastInitialReaderRefresh = isSleepWake && (BoardConfig::isMetalioEInk4() || BoardConfig::isX4Classic());
   bool x4WakeCanFastPaint = false;
   bool x3WakeNeedsRefresh = false;
   // A retained page is useful opening feedback even when a fast refresh is unavailable.
@@ -1746,15 +1777,17 @@ void setup() {
     }
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_READER &&
              !APP_STATE.openEpubPath.empty()) {
-    activityManager.goToReader(APP_STATE.openEpubPath, false, false, cleanImageBaseOnEntry, false,
+    const bool allowFastRefresh = BoardConfig::isMetalioEInk4() && !cleanImageBaseOnEntry;
+    activityManager.goToReader(APP_STATE.openEpubPath, false, allowFastRefresh, cleanImageBaseOnEntry, false,
                                /*skipXLocations=*/true);
   } else if (resume == BootResume::Silent) {
     // target == home (or reader with no open book): land on home — don't fall
     // through to the sleep-wake "resume reader" logic, which fires on stale
     // openEpubPath + lastSleepFromReader from a prior session.
-    // X4's HALF refresh is the same single-pass clean transition already used
-    // by network screens. Keep X3's existing full refresh behavior unchanged.
-    const auto homeRefreshMode = gpio.deviceIsX3() ? HalDisplay::FULL_REFRESH : HalDisplay::HALF_REFRESH;
+    // Match network transitions on Metalio and X4, and keep X3's full refresh.
+    const auto homeRefreshMode = (BoardConfig::isMetalioEInk4() || BoardConfig::isX4Classic()) ? HalDisplay::FAST_REFRESH
+                                 : gpio.deviceIsX3()                                         ? HalDisplay::FULL_REFRESH
+                                                                                             : HalDisplay::HALF_REFRESH;
     activityManager.goHome(HomeMenuItem::NONE, homeRefreshMode);
   } else if (APP_STATE.openEpubPath.empty() || !APP_STATE.lastSleepFromReader ||
              mappedInputManager.isPressed(MappedInputManager::Button::Back) || APP_STATE.readerActivityLoadCount > 0) {
@@ -1805,6 +1838,35 @@ void setup() {
 
 void loop() {
   markWatchdogMainLoopTick();
+
+#if FREEINK_DEVICE_METALIO_EINK4 && !defined(SIMULATOR)
+  if (metalioResumePending) {
+    metalioResumePending = false;
+    deepSleepInProgress = false;
+    APP_STATE.showBootScreen = true;
+    if (buttonShortcutController.isQuickLocked()) {
+      // Match a cold wake from Quick Lock timeout and discard the old badge.
+      buttonShortcutController = {};
+      quickLockBadgeBackdrop.valid = false;
+      if (APP_STATE.quickLockRestoreFrontlight) Frontlight.setOn(true);
+      APP_STATE.quickLockRestoreFrontlight = false;
+    }
+    Frontlight.setOutputSuspended(false);
+    resetIdleTimerOnWake = true;
+    powerButtonReleasedSinceWake = false;
+    wakePowerReleasePending = true;
+    longPowerButtonHandled = false;
+    mappedInputManager.suppressNextPowerRelease();
+    mappedInputManager.suppressNextPowerConfirmRelease();
+    if (APP_STATE.lastSleepFromReader && !APP_STATE.openEpubPath.empty()) {
+      LOG_INF("SLP", "metalioResumePending -> reader");
+      activityManager.goToReader(APP_STATE.openEpubPath, false, true, false, false, false);
+    } else {
+      LOG_INF("SLP", "metalioResumePending -> home");
+      activityManager.goHome(HomeMenuItem::NONE, HalDisplay::FAST_REFRESH);
+    }
+  }
+#endif
 
   // Keep release suppression in the mapped-input layer in sync with every
   // hardware input frame. A shortcut may open an activity that never queries
@@ -1926,7 +1988,8 @@ void loop() {
 
   // Check for any user activity (button press or release) or active background work
   static unsigned long lastActivityTime = now;
-  if (userInputReceived || activityManager.preventAutoSleep()) {
+  if (resetIdleTimerOnWake || userInputReceived || activityManager.preventAutoSleep()) {
+    resetIdleTimerOnWake = false;
     lastActivityTime = now;              // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
@@ -1939,6 +2002,7 @@ void loop() {
   // a page turn, refresh, or other short power-button action.
   if (wakePowerReleasePending && !gpio.isPressed(HalGPIO::BTN_POWER)) {
     wakePowerReleasePending = false;
+    powerButtonReleasedSinceWake = true;
     return;
   }
 
@@ -2089,48 +2153,6 @@ void loop() {
       lastActivityTime = now;
       return;
     }
-#if FREEINK_DEVICE_METALIO_EINK4
-    if (!modalOwnsInput && gpio.wasReleased(HalGPIO::BTN_CONFIRM)) {
-      if (SETTINGS.aiButtonAction != CrossPointSettings::SHORT_PWRBTN::IGNORE) {
-        if (SETTINGS.aiButtonAction == CrossPointSettings::HOME_BUTTON_BACK_HOME && activityManager.isHomeActivity()) {
-          mappedInputManager.suppressNextFrontRelease(MappedInputManager::Button::Confirm);
-          mappedInputManager.queueDeferredHomeGesture();
-        } else if (executeX4ProHomeButtonAction(SETTINGS.aiButtonAction, QuickLockTrigger::ShortPower)) {
-          mappedInputManager.suppressNextFrontRelease(MappedInputManager::Button::Confirm);
-          lastActivityTime = now;
-          return;
-        }
-      }
-    }
-    if (!modalOwnsInput && gpio.wasCapacitivePageReleased(HalGPIO::BTN_UP)) {
-      if (SETTINGS.pillButtonLeftAction != CrossPointSettings::SHORT_PWRBTN::PREVIOUS_PAGE &&
-          SETTINGS.pillButtonLeftAction != CrossPointSettings::SHORT_PWRBTN::PAGE_TURN) {
-        mappedInputManager.suppressNextSideRelease(MappedInputManager::Button::Up);
-        mappedInputManager.suppressNextSideRelease(MappedInputManager::Button::Down);
-        if (SETTINGS.pillButtonLeftAction == CrossPointSettings::HOME_BUTTON_BACK_HOME &&
-            activityManager.isHomeActivity()) {
-          mappedInputManager.queueDeferredHomeGesture();
-        } else if (executeX4ProHomeButtonAction(SETTINGS.pillButtonLeftAction, QuickLockTrigger::SideUpShort)) {
-          lastActivityTime = now;
-          return;
-        }
-      }
-    }
-    if (!modalOwnsInput && gpio.wasCapacitivePageReleased(HalGPIO::BTN_DOWN)) {
-      if (SETTINGS.pillButtonRightAction != CrossPointSettings::SHORT_PWRBTN::PREVIOUS_PAGE &&
-          SETTINGS.pillButtonRightAction != CrossPointSettings::SHORT_PWRBTN::PAGE_TURN) {
-        mappedInputManager.suppressNextSideRelease(MappedInputManager::Button::Up);
-        mappedInputManager.suppressNextSideRelease(MappedInputManager::Button::Down);
-        if (SETTINGS.pillButtonRightAction == CrossPointSettings::HOME_BUTTON_BACK_HOME &&
-            activityManager.isHomeActivity()) {
-          mappedInputManager.queueDeferredHomeGesture();
-        } else if (executeX4ProHomeButtonAction(SETTINGS.pillButtonRightAction, QuickLockTrigger::SideDownShort)) {
-          lastActivityTime = now;
-          return;
-        }
-      }
-    }
-#endif
   }
 
   // Refresh the battery icon when USB is plugged or unplugged.

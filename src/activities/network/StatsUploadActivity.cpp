@@ -1,5 +1,6 @@
 #include "StatsUploadActivity.h"
 
+#include <BoardConfig.h>
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <I18n.h>
@@ -104,7 +105,7 @@ void StatsUploadActivity::leave() {
     if (runReturnMenuAction && FsHelpers::hasEpubExtension(returnBookPath))
       activityManager.goToReaderAndRunMenuAction(std::move(returnBookPath), returnMenuAction);
     else
-      activityManager.goToReader(std::move(returnBookPath), true);
+      activityManager.goToReader(std::move(returnBookPath), true, fromFileTransfer && BoardConfig::isMetalioEInk4());
     return;
   }
   if (fromFileTransfer) {

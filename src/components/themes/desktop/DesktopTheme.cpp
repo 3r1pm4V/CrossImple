@@ -18,6 +18,7 @@
 #include <string>
 
 #include "CrossPointSettings.h"
+#include "DeviceCapabilities.h"
 #include "RecentBooksStore.h"
 #include "activities/reader/BookReadingStats.h"
 #include "activities/reader/DailyReadingStats.h"
@@ -64,7 +65,7 @@ DesktopLayout computeDesktopLayout(const GfxRenderer& renderer, const Rect& rect
   DesktopLayout out;
   const int inset = contentInset(renderer);
   const int contentW = rect.width - inset * 2;
-  out.hasTouchFooter = gpio.hasTouch();
+  out.hasTouchFooter = gpio.hasTouch() && !deviceUsesFrontButtonHints(gpio);
   const int touchFooterH = out.hasTouchFooter ? kTouchFooterHeight : 0;
   const int screenH = renderer.getScreenHeight();
   const int bottomLimit = out.hasTouchFooter ? std::max(rect.y + rect.height, screenH) : (rect.y + rect.height);

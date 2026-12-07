@@ -2742,6 +2742,7 @@ void EpubReaderActivity::openReaderMenu() {
   // Only the button menu has a book header to show it in.
   const bool showChapterTitle = !mappedInput.hasTouchHardware();
   std::string chapterTitle;
+  backgroundBuildYieldForInput.store(true, std::memory_order_relaxed);
   {
     // Serialize EPUB metadata/file access with the render task.
     RenderLock lock(*this);
@@ -2757,13 +2758,10 @@ void EpubReaderActivity::openReaderMenu() {
     bmSpine = static_cast<uint16_t>(currentSpineIndex);
     bmProgress = (section && totalPages > 0) ? static_cast<float>(section->currentPage) / totalPages : 0.0f;
     bookmarkPageCount = totalPages > 0 ? totalPages : 1;
-    const float sectionProgress =
-        (section && totalPages > 0) ? static_cast<float>(section->currentPage) / totalPages : 0.0f;
-    if (!previewActive && epub) {
+    if (!previewActive && epub && epub->hasXLocations() &&
+        !epub->resolveReferencePage(currentSpineIndex, bmProgress, stableCurrentPage, stablePageCount)) {
+      // A spine item without text can still offer page jumps elsewhere in the book.
       stablePageCount = epub->getReferencePageCount();
-      stableCurrentPage = stablePageCount > 0 ? 1 : 0;
-      uint32_t resolvedPageCount = 0;
-      epub->resolveReferencePage(currentSpineIndex, sectionProgress, stableCurrentPage, resolvedPageCount);
     }
     isBookCompleted = stats.isCompleted;
     bookProgress = getCurrentBookProgressPercent();

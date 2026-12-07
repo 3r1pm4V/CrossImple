@@ -43,6 +43,12 @@ flowchart LR
 
 ### Phase 1: Kiểm tra chéo & Static Analysis (Non-Metalio + Simulator)
 
+- [x] (Codex) **Sửa lỗi review mở sách và màn hình ngủ Book Collage**
+  - Đã sửa `ReaderActivity.{cpp,h}`, `SleepActivity.cpp`, `SleepCollage.{cpp,h}` và `CHANGELOG.md`. Build `x4-classic` và `default` đều thành công.
+
+- [x] (Codex) **Sửa nút Back trong menu EPUB và tối ưu lấy mẫu bìa ảnh ghép**
+  - Đã sửa `EpubReaderDrawerActivity.cpp`, `SleepCollage.cpp`, `SleepActivity.cpp` và `CHANGELOG.md`. Build `x4-classic` và `default` đều thành công.
+
 - [ ] **TASK-01: Chạy static analysis (`pio check`) và kiểm tra build simulator**
   - **Gợi ý thực thi:** `[Codex]`
   - **Phạm vi file:** Chỉ đọc toàn repo; nếu có cảnh báo nhỏ liên quan đến scope hiện tại thì chỉ sửa sau khi báo cáo hoặc mở task riêng. Không sửa `src/audio/` hay `freeink-sdk/`.

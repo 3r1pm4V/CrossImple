@@ -240,22 +240,12 @@ void StatusBarSettingsActivity::loop() {
     requestUpdate();
     return;
   }
-  buttonNavigator.onNextRelease([this] {
+  buttonNavigator.onNext([this] {
     selectedIndex = ButtonNavigator::nextIndex(selectedIndex, visibleItemCount);
     topIndex = followListSelection(selectedIndex, topIndex, visibleRows, visibleItemCount);
     requestUpdate();
   });
-  buttonNavigator.onPreviousRelease([this] {
-    selectedIndex = ButtonNavigator::previousIndex(selectedIndex, visibleItemCount);
-    topIndex = followListSelection(selectedIndex, topIndex, visibleRows, visibleItemCount);
-    requestUpdate();
-  });
-  buttonNavigator.onNextContinuous([this] {
-    selectedIndex = ButtonNavigator::nextIndex(selectedIndex, visibleItemCount);
-    topIndex = followListSelection(selectedIndex, topIndex, visibleRows, visibleItemCount);
-    requestUpdate();
-  });
-  buttonNavigator.onPreviousContinuous([this] {
+  buttonNavigator.onPrevious([this] {
     selectedIndex = ButtonNavigator::previousIndex(selectedIndex, visibleItemCount);
     topIndex = followListSelection(selectedIndex, topIndex, visibleRows, visibleItemCount);
     requestUpdate();

@@ -171,7 +171,9 @@ void UITheme::rebuildMetricVariants() {
   for (size_t index = 0; index < metricVariants.size(); ++index) {
     auto& metrics = metricVariants[index];
     metrics = *currentMetrics;
+#if !FREEINK_DEVICE_METALIO_EINK4
     if (index >= 3) metrics.buttonHintsHeight = 0;
+#endif
     const int increase = displayStatusBarHeightIncrease(index % 3);
     metrics.batteryBarHeight += increase;
     metrics.headerHeight += increase;
@@ -207,6 +209,9 @@ int UITheme::getNumberOfItemsPerPage(const GfxRenderer& renderer, bool hasHeader
 
 // Screen area excluding the button hints
 Rect UITheme::getScreenSafeArea(const GfxRenderer& renderer, bool hasFrontButtonHints, bool hasSideButtonHints) {
+  // Metalio's touch footer is the X4 Classic four-button bar. Some callers use
+  // hasTouchHardware() to choose this flag, so force its reserved area here.
+  hasFrontButtonHints = hasFrontButtonHints || deviceUsesFrontButtonHints(gpio);
   auto orientation = renderer.getOrientation();
   const int screenWidth = renderer.getScreenWidth();
   const int screenHeight = renderer.getScreenHeight();
@@ -250,6 +255,39 @@ Rect UITheme::getScreenSafeArea(const GfxRenderer& renderer, bool hasFrontButton
   const int endY = std::min(safeArea.y + safeArea.height, screenHeight - bottom);
   safeArea = Rect{x, y, std::max(0, endX - x), std::max(0, endY - y)};
   return safeArea;
+}
+
+Rect UITheme::portraitHintRectToLogical(const GfxRenderer& renderer, const Rect& rect,
+                                        const GfxRenderer::Orientation targetOrientation) {
+  if (targetOrientation == GfxRenderer::Orientation::Portrait) return rect;
+  const int panelWidth = renderer.getScreenHeight();
+  const int panelHeight = renderer.getScreenWidth();
+  const auto map = [panelWidth, panelHeight, targetOrientation](const int lx, const int ly, int& ox, int& oy) {
+    const int px = ly;
+    const int py = panelHeight - 1 - lx;
+    switch (targetOrientation) {
+      case GfxRenderer::Orientation::PortraitInverted:
+        ox = py;
+        oy = panelWidth - 1 - px;
+        break;
+      case GfxRenderer::Orientation::LandscapeClockwise:
+        ox = panelWidth - 1 - px;
+        oy = panelHeight - 1 - py;
+        break;
+      case GfxRenderer::Orientation::LandscapeCounterClockwise:
+        ox = px;
+        oy = py;
+        break;
+      default:
+        ox = lx;
+        oy = ly;
+        break;
+    }
+  };
+  int x0, y0, x1, y1;
+  map(rect.x, rect.y, x0, y0);
+  map(rect.x + rect.width - 1, rect.y + rect.height - 1, x1, y1);
+  return Rect{std::min(x0, x1), std::min(y0, y1), std::abs(x1 - x0) + 1, std::abs(y1 - y0) + 1};
 }
 
 std::string UITheme::getCoverThumbPath(const std::string& coverBmpPath, int coverHeight) {

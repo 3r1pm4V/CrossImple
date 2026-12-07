@@ -2,6 +2,7 @@
 
 #include <AppCapabilities.h>
 #include <EpdFontFamily.h>
+#include <GfxRenderer.h>
 
 #include <array>
 #include <functional>
@@ -72,6 +73,8 @@ class UITheme {
   static int getButtonHintsReserve(const GfxRenderer& renderer);
   static int getButtonHintsBottomInset(const GfxRenderer& renderer);
   static int getHintSafeX(const GfxRenderer& renderer, int x, int width);
+  static Rect portraitHintRectToLogical(const GfxRenderer& renderer, const Rect& rect,
+                                        GfxRenderer::Orientation targetOrientation);
   static Rect getHeaderRect(const GfxRenderer& renderer, int height);
   static Rect getHeaderRect(const GfxRenderer& renderer, int height, const Rect& area);
 
