@@ -150,6 +150,12 @@ void HalGPIO::prepareForDeepSleep() {
   if (!inputMgr.prepareForDeepSleep()) LOG_ERR("GPIO", "Failed to put touch controller to sleep");
 }
 
+void HalGPIO::pauseTouchForLightSleep() { inputMgr.endBufferedTouch(); }
+
+void HalGPIO::resumeTouchAfterLightSleep() {
+  if (!inputMgr.beginBufferedTouch()) LOG_ERR("GPIO", "Failed to resume buffered touch after light sleep");
+}
+
 bool HalGPIO::wasPressed(uint8_t buttonIndex) const { return inputMgr.wasPressed(buttonIndex); }
 
 bool HalGPIO::wasAnyPressed() const { return inputMgr.wasAnyPressed(); }
@@ -249,6 +255,8 @@ bool HalGPIO::wasPinch(float& scale) const {
   unsigned long durationMs = 0;
   return inputMgr.wasMultiTouchPinch(scale, nx, ny, durationMs);
 }
+
+bool HalGPIO::isTouchPressed() const { return inputMgr.isTouchPressed(); }
 
 bool HalGPIO::wasTouchActivity() const { return tapPhase != 0 || inputMgr.wasTouchActivity(); }
 

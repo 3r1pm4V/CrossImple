@@ -23,6 +23,9 @@ enum class SettingAction {
   OPDSBrowser,
   Network,
   Bluetooth,
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  BluetoothAudio,
+#endif
   ClearCache,
   RefreshLibrary,
   CheckForUpdates,
@@ -39,6 +42,8 @@ enum class SettingAction {
   ControlsSide,
   ControlsTouch,
   About,
+  BackupSettings,
+  RestoreSettings,
 };
 
 struct SettingInfo {

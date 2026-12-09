@@ -309,7 +309,11 @@ void HomeActivity::onEnter() {
                                                             : CoverGridHomeUi::SlotTab::NONE,
                        hasContinueReading);
   } else if (hasContinueReading &&
-             (SETTINGS.uiTheme == CrossPointSettings::LYRA || SETTINGS.uiTheme == CrossPointSettings::COVER_GRID)) {
+             (SETTINGS.uiTheme == CrossPointSettings::LYRA || SETTINGS.uiTheme == CrossPointSettings::COVER_GRID ||
+              SETTINGS.uiTheme == CrossPointSettings::DPREADER_HOME ||
+              SETTINGS.uiTheme == CrossPointSettings::DESKTOP ||
+              SETTINGS.uiTheme == CrossPointSettings::DASHBOARD ||
+              SETTINGS.uiTheme == CrossPointSettings::NOEL_DESKTOP)) {
     continueReadingProgress = loadBookProgress(recentBooks.front().path);
   }
 
@@ -431,6 +435,27 @@ void HomeActivity::loop() {
   // files missing from the SD card).
   if (mappedInput.wasReleased(MappedInputManager::Button::Back) && hasContinueReading && !recentBooks.empty()) {
     onRecentBookSelected(recentBooks[0].path);
+    return;
+  }
+
+  // Themes that own the whole home layout hit-test their own geometry: the
+  // standard cover tile and menu bands do not match what they draw.
+  if (GUI.ownsHomeLayout()) {
+    const Rect content = UITheme::getInstance().getContentArea(renderer);
+    int tx = 0;
+    int ty = 0;
+    int target = -1;
+    if (mappedInput.wasScreenTapped(tx, ty) &&
+        GUI.homeTouchTarget(renderer, content, tx, ty, static_cast<int>(recentBooks.size()), menuCount, target) &&
+        target >= 0 && target < menuCount) {
+      selectorIndex = target;
+      haptic_feedback::touchAction();
+      activateSelection();
+      return;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      activateSelection();
+    }
     return;
   }
 
@@ -638,6 +663,8 @@ void HomeActivity::render(RenderLock&&) {
       metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
       [&menuItems](int index) { return std::string(menuItems[index]); },
       [&menuIcons](int index) { return menuIcons[index]; });
+
+  GUI.drawHomeExtras(renderer, content, recentBooks, selectorIndex, continueReadingProgress);
 
   const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
                                             tr(STR_DIR_DOWN));

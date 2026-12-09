@@ -75,6 +75,9 @@ class SdCardFontSystem {
   /// Re-scan after an explicit font refresh, rearming transient retries.
   void refreshRegistry();
 
+  /// Apply TTF render weight (0..4) and flush cached TTF glyph bitmaps.
+  void applyFontWeight(uint8_t weight);
+
  private:
   bool loadUiCpfonts(const SdCardFontFamilyInfo& family, GfxRenderer& renderer);
   void restoreBuiltinUiFonts(GfxRenderer& renderer);

@@ -78,6 +78,18 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   // fixes the setting's position in the Reader category.
   emit(SettingInfo::Enum(StrId::STR_FONT_SIZE, nullptr, {}, "fontSize", StrId::STR_CAT_READER).withTextSettings());
   // "lineHeight": fromJson() moves older "lineSpacing" saves up one slot for the added 1.0.
+  static constexpr StrId PAGE_BACKGROUNDS[] = {
+      StrId::STR_STATE_OFF,      StrId::STR_PAGE_BG_DOTS_FINE, StrId::STR_PAGE_BG_DOTS_DENSE,
+      StrId::STR_PAGE_BG_DASH_THIN, StrId::STR_PAGE_BG_DASH_THICK, StrId::STR_PAGE_BG_LINE_THIN,
+      StrId::STR_PAGE_BG_LINE_THICK, StrId::STR_PAGE_BG_GRID_DOTTED, StrId::STR_PAGE_BG_GRID};
+  static_assert(std::size(PAGE_BACKGROUNDS) == CrossPointSettings::PAGE_BACKGROUND_COUNT);
+  emit(SettingInfo::Value(
+      StrId::STR_FONT_WEIGHT, &CrossPointSettings::fontWeight,
+      {CrossPointSettings::FONT_WEIGHT_MIN, CrossPointSettings::FONT_WEIGHT_MAX, 1}, "fontWeight",
+      StrId::STR_CAT_READER));
+  emit(SettingInfo::StaticEnum(StrId::STR_PAGE_BACKGROUND, &CrossPointSettings::pageBackground, PAGE_BACKGROUNDS,
+                               "pageBackground", StrId::STR_CAT_READER));
+
   emit(SettingInfo::StaticEnum(StrId::STR_LINE_SPACING, &CrossPointSettings::lineSpacing, LINE_SPACING_IDS,
                                "lineHeight", StrId::STR_CAT_READER)
            .withTextSettings());
@@ -378,6 +390,10 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Enum(StrId::STR_CLOCK_FORMAT, &CrossPointSettings::clockFormat,
                          {StrId::STR_CLOCK_FORMAT_24H, StrId::STR_CLOCK_FORMAT_12H}, "clockFormat",
                          StrId::STR_CUSTOMISE_STATUS_BAR));
+  emit(SettingInfo::Value(StrId::STR_DATE_FORMAT, &CrossPointSettings::dateFormat,
+                          {0, CrossPointSettings::DATE_FORMAT_COUNT - 1, 1}, "dateFormat",
+                          StrId::STR_CUSTOMISE_STATUS_BAR)
+           .withWebHidden());
   // Index into the append-only table in src/util/Timezones.cpp; 255 = unset.
   // Web-hidden: a raw index is unusable there; the device has a picker.
   emit(SettingInfo::Value(StrId::STR_TIMEZONE, &CrossPointSettings::clockTimezone, {0, 255, 1}, "clockTimezone",

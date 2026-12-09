@@ -1,3 +1,21 @@
+# CrossImple — Metalio E-Ink 4 Plus (`metalio4plus-crosspoint`)
+
+> Nhánh tùy biến **CrossImple v2.1.0** cho **Metalio E-Ink 4 Plus (ESP32-S31, 4.7" 1216x684, 16MB Flash / 16MB PSRAM)**, xây dựng trên nền `CrossPoint Reader` + `freeink-sdk`. Xem chi tiết thay đổi tại [CHANGELOG.md](CHANGELOG.md).
+
+### Tính năng nổi bật trên nhánh này
+- **Giao diện dpReader & Noel**: `DpReaderHome`, `DpReaderDesktop` (ảnh nền 4 mức xám 2bpp), `DpReaderDashboard`, `DpReaderNoel` (đếm ngược Noel từ RTC), Status Bar hiển thị **Ngày (trái) · Giờ (giữa) · Pin (phải)** với 6 định dạng ngày trong `Settings -> System -> Clock`.
+- **Tối ưu đọc sách & font TTF**: Tùy chỉnh **Độ đậm nhạt chữ TTF (`Font Weight` 0–10)** và **Thụt đầu dòng (`0..5`)** trong cả `Settings -> Reader` và `Reader Menu`; 8 kiểu **Page Borders / Background** (gồm ô ly nét đứt/ô ly vuông); đo **WPM**; **Telex** tiếng Việt.
+- **Âm thanh, TTS & Bluetooth**: Driver `BH1098G` (`UART1`/`I2S0`), phát MP3/WAV, đọc to ngoại tuyến `vtts` + `sonic` tự lật trang, chọn loa/tai nghe BT (`Settings -> Bluetooth Audio`).
+- **Tối ưu phần cứng S31, pin & SD**: Chống nháy `MODE_DU`, gom ghi tiến độ lật trang, tối ưu cảm ứng `FT6336U` theo ngắt (`30ms` idle / `10ms` active), tự động đồng bộ lại RTC khi nối Wi-Fi, và sao lưu/khôi phục `SETTINGS` + Wi-Fi ra thẻ SD.
+- **Build & Đóng gói `.bin`**:
+  ```powershell
+  $env:PYTHONUTF8='1'; $env:PYTHONIOENCODING='utf-8'
+  & "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" run -e metalio_eink4_plus
+  ```
+- **Lưu ý submodule `freeink-sdk`**: Các bản vá dành riêng cho `freeink-sdk` trên nhánh này được lưu kèm tại [`patches/freeink-sdk-metalio4plus.patch`](patches/freeink-sdk-metalio4plus.patch).
+
+---
+
 # CrossPoint Reader
 
 [![Fund contributors](https://img.shields.io/badge/%F0%9F%91%91_Fund_contributors-royalty.dev-BB953A?style=for-the-badge&labelColor=1a1a1a)](https://app.royalty.dev/crosspoint-reader/crosspoint-reader)

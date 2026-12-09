@@ -285,6 +285,16 @@ class BaseTheme {
   virtual void drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std::vector<RecentBook>& recentBooks,
                                    const int selectorIndex, bool& coverRendered, bool& coverBufferStored,
                                    bool& bufferRestored, std::function<bool()> storeCoverBuffer, int progress) const;
+  // Home-layout ownership hooks for themes that replace the cover+menu
+  // composition (dpReader styles). ownsHomeLayout() keeps HomeActivity from
+  // running the standard cover/menu hit tests; homeTouchTarget() maps a tap to
+  // a flat selector index (recent books first, then menu rows) and returns
+  // false when the point is not part of the theme's layout. drawHomeExtras()
+  // runs after the menu so a theme can paint the rest of its home screen with
+  // data only HomeActivity has.
+  virtual bool ownsHomeLayout() const { return false; }
+  virtual bool homeTouchTarget(const GfxRenderer&, Rect, int, int, int, int, int&) const { return false; }
+  virtual void drawHomeExtras(GfxRenderer&, Rect, const std::vector<RecentBook>&, int, int) const {}
   virtual void drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount, int selectedIndex,
                               const std::function<std::string(int index)>& buttonLabel,
                               const std::function<UIIcon(int index)>& rowIcon) const;

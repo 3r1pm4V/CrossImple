@@ -16,6 +16,10 @@
 #include "RecentBooksStore.h"
 #include "components/CoverGridHomeUi.h"
 #include "components/themes/BaseTheme.h"
+#include "components/themes/dpreader/DpReaderDashboardTheme.h"
+#include "components/themes/dpreader/DpReaderDesktopTheme.h"
+#include "components/themes/dpreader/DpReaderHomeTheme.h"
+#include "components/themes/dpreader/DpReaderNoelTheme.h"
 #include "components/themes/lyra/Lyra3CoversTheme.h"
 #include "components/themes/lyra/LyraTheme.h"
 #include "components/themes/roundedraff/RoundedRaffTheme.h"
@@ -70,6 +74,50 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
       currentTheme = std::make_unique<Lyra3CoversTheme>();
       currentMetrics = &Lyra3CoversMetrics::values;
       break;
+    case CrossPointSettings::UI_THEME::DPREADER_HOME: {
+      LOG_DBG("UI", "Using dpReader Home theme");
+      auto theme = makeUniqueNoThrow<DpReaderHomeTheme>();
+      if (!theme) {
+        LOG_ERR("UI", "OOM: dpReader Home theme");
+        return;
+      }
+      currentTheme = std::move(theme);
+      currentMetrics = &DpReaderHomeMetrics::values;
+      break;
+    }
+    case CrossPointSettings::UI_THEME::DESKTOP: {
+      LOG_DBG("UI", "Using Desktop theme");
+      auto theme = makeUniqueNoThrow<DpReaderDesktopTheme>();
+      if (!theme) {
+        LOG_ERR("UI", "OOM: Desktop theme");
+        return;
+      }
+      currentTheme = std::move(theme);
+      currentMetrics = &DpReaderDesktopMetrics::values;
+      break;
+    }
+    case CrossPointSettings::UI_THEME::DASHBOARD: {
+      LOG_DBG("UI", "Using Dashboard theme");
+      auto theme = makeUniqueNoThrow<DpReaderDashboardTheme>();
+      if (!theme) {
+        LOG_ERR("UI", "OOM: Dashboard theme");
+        return;
+      }
+      currentTheme = std::move(theme);
+      currentMetrics = &DpReaderDashboardMetrics::values;
+      break;
+    }
+    case CrossPointSettings::UI_THEME::NOEL_DESKTOP: {
+      LOG_DBG("UI", "Using Noel Desktop theme");
+      auto theme = makeUniqueNoThrow<DpReaderNoelTheme>();
+      if (!theme) {
+        LOG_ERR("UI", "OOM: Noel Desktop theme");
+        return;
+      }
+      currentTheme = std::move(theme);
+      currentMetrics = &DpReaderNoelMetrics::values;
+      break;
+    }
   }
   metricsValid = false;
 }

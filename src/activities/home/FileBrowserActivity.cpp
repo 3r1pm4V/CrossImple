@@ -15,6 +15,9 @@
 #include "CrossPointState.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "audio/AudioPlayerActivity.h"
+#endif
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
@@ -132,7 +135,11 @@ void FileBrowserActivity::loadFiles() {
           files.emplace_back(filename);
         }
       } else if (FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
-                 FsHelpers::hasImageExtension(filename)) {
+                 FsHelpers::hasImageExtension(filename)
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+                 || FsHelpers::checkFileExtension(filename, ".mp3") || FsHelpers::checkFileExtension(filename, ".wav")
+#endif
+      ) {
         files.emplace_back(filename);
       }
     }
@@ -377,6 +384,12 @@ void FileBrowserActivity::activateSelected() {
   } else {
     const std::string fullPath = dir + entry;
     lock.unlock();  // onSelectBook launches an activity; don't hold the lock across it
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (FsHelpers::checkFileExtension(fullPath, ".mp3") || FsHelpers::checkFileExtension(fullPath, ".wav")) {
+      activityManager.pushActivity(makeUniqueNoThrow<AudioPlayerActivity>(renderer, mappedInput, fullPath));
+      return;
+    }
+#endif
     onSelectBook(fullPath);
   }
 }

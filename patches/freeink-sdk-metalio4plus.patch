@@ -1,0 +1,1033 @@
+diff --git a/libs/display/FreeInkDisplay/src/driver/EpdiyDriver.cpp b/libs/display/FreeInkDisplay/src/driver/EpdiyDriver.cpp
+index 5195e4c..9785e4e 100644
+--- a/libs/display/FreeInkDisplay/src/driver/EpdiyDriver.cpp
++++ b/libs/display/FreeInkDisplay/src/driver/EpdiyDriver.cpp
+@@ -61,14 +61,18 @@ SemaphoreHandle_t g_powerLock = nullptr;
+ 
+ void powerOffLocked() {
+   if (g_powerOffTimer) esp_timer_stop(g_powerOffTimer);
+-  if (g_powered) epd_poweroff();
+-  g_powered = false;
++  if (!g_powered) return;
++  epd_poweroff();
++  g_powered = !metalioplus::panelPowerOffSucceeded();
+ }
+ 
+ void powerOffTimerFired(void*) {
+   // A frame in progress holds the lock and re-arms the timer when it ends.
+   if (xSemaphoreTake(g_powerLock, 0) != pdTRUE) return;
+   powerOffLocked();
++  if (g_powered && esp_timer_start_once(g_powerOffTimer, kPowerHoldUs) != ESP_OK) {
++    LOG_ERR(TAG, "Could not schedule panel power-off retry");
++  }
+   xSemaphoreGive(g_powerLock);
+ }
+ 
+@@ -169,6 +173,7 @@ bool g_builtinInk = false;
+ 
+ // How a frame reaches the glass.
+ enum class Draw : uint8_t {
++  DuFast,          // fast differential DU on changed pixels (no black flash)
+   Gc16Reinforced,  // trimmed transitions with gentle black/white same-color reinforcement
+   Gc16All,      // every pixel, unchanged ones included: each is driven through black and back
+   Tuned,        // calibration table: changed pixels cleared to white, then driven to their level
+@@ -180,7 +185,8 @@ enum class Draw : uint8_t {
+ void drawFront(Draw how) {
+   xSemaphoreTake(g_powerLock, portMAX_DELAY);
+   const int64_t startUs = esp_timer_get_time();
+-  esp_timer_stop(g_powerOffTimer);
++  if (g_powerOffTimer) esp_timer_stop(g_powerOffTimer);
++  if (g_powered && !metalioplus::panelPowerGood()) powerOffLocked();
+   if (!g_powered) {
+     epd_poweron();
+     g_powered = true;
+@@ -189,6 +195,9 @@ void drawFront(Draw how) {
+   if (!metalioplus::panelPowerGood()) {
+     LOG_ERR(TAG, "panel power failed; frame not drawn");
+     powerOffLocked();
++    if (g_powered && g_powerOffTimer && esp_timer_start_once(g_powerOffTimer, kPowerHoldUs) != ESP_OK) {
++      LOG_ERR(TAG, "Could not schedule panel power-off retry");
++    }
+     g_glassMatchesFront = false;
+     xSemaphoreGive(g_powerLock);
+     return;
+@@ -196,7 +205,9 @@ void drawFront(Draw how) {
+   const int temperature = static_cast<int>(epd_ambient_temperature());
+   // The trimmed table reinforces same-color endpoints; cleanup keeps the full erase/redraw table.
+   const EpdWaveform* fast = my_waveform_fast();
+-  const EpdWaveform* waveform = how == Draw::Gc16Reinforced && fast ? fast : &MY_WAVEFORM;
++  const EpdWaveform* fastDu = my_waveform_fast_du();
++  const EpdWaveform* waveform = how == Draw::DuFast ? (fastDu ? fastDu : &MY_WAVEFORM)
++                                                    : (how == Draw::Gc16Reinforced && fast ? fast : &MY_WAVEFORM);
+ #ifdef MY_WAVEFORM_HAS_TUNED
+   if ((how == Draw::Tuned || how == Draw::TunedClean || how == Draw::TunedCleanFromFront) && my_waveform_tuned())
+     waveform = my_waveform_tuned();
+@@ -204,6 +215,8 @@ void drawFront(Draw how) {
+   epd_hl_waveform(&g_hl, waveform);
+   const auto run = [&]() -> enum EpdDrawError {
+     switch (how) {
++      case Draw::DuFast:
++        return epd_hl_update_screen(&g_hl, MODE_DU, temperature);
+       case Draw::Tuned:
+         return epd_hl_update_screen_full(&g_hl, MODE_GC16, temperature);
+       case Draw::TunedClean: {
+@@ -227,9 +240,8 @@ void drawFront(Draw how) {
+         return epd_hl_update_screen_full(&g_hl, MODE_GC16, temperature);
+       }
+       case Draw::Gc16Reinforced:
+-        // Only the trimmed table has gentle diagonals; retain differential fallback on allocation failure.
+-        return fast ? epd_hl_update_screen_full(&g_hl, MODE_GC16, temperature)
+-                    : epd_hl_update_screen(&g_hl, MODE_GC16, temperature);
++        // Differential GC16 on changed pixels avoids full-screen black flash.
++        return epd_hl_update_screen(&g_hl, MODE_GC16, temperature);
+       case Draw::Gc16All:
+         return epd_hl_update_screen_full(&g_hl, MODE_GC16, temperature);
+     }
+@@ -247,8 +259,11 @@ void drawFront(Draw how) {
+     if (err != EPD_DRAW_SUCCESS) g_resyncPending = true;
+   }
+   // The rails drop kPowerHoldUs after the last frame (see kPowerHoldUs).
+-  esp_timer_start_once(g_powerOffTimer, kPowerHoldUs);
+-  static const char* const kDrawNames[] = {"GC16 reinforced", "GC16 all", "tuned", "tuned clean",
++  if (!g_powerOffTimer || esp_timer_start_once(g_powerOffTimer, kPowerHoldUs) != ESP_OK) {
++    LOG_ERR(TAG, "Could not schedule panel power-off; powering down now");
++    powerOffLocked();
++  }
++  static const char* const kDrawNames[] = {"DU fast", "GC16 reinforced", "GC16 all", "tuned", "tuned clean",
+                                            "tuned clean from front"};
+   const int64_t endUs = esp_timer_get_time();
+   LOG_INF(TAG, "%s frame: %lld ms (power on %lld, waveform %lld) waveform=%s skipped=%d+%d result=0x%x",
+@@ -281,7 +296,9 @@ void EpdiyDriver::begin(EpdBus& bus) {
+   buildExpandTable();
+   g_powerLock = xSemaphoreCreateMutex();
+   const esp_timer_create_args_t timerArgs = {.callback = powerOffTimerFired, .name = "epd_power_off"};
+-  esp_timer_create(&timerArgs, &g_powerOffTimer);
++  if (esp_timer_create(&timerArgs, &g_powerOffTimer) != ESP_OK) {
++    LOG_ERR(TAG, "Could not create panel power-off timer");
++  }
+   // EPD_LUT_64K selects the S31 pixel-pair lookup; the 1K lookup underruns the
+   // LCD stream on this panel (see libs/display/Epdiy/NOTICE.md).
+   epd_init(&metalioplus::epdBoard(), &E0470A14_AF, EPD_LUT_64K);
+@@ -310,9 +327,17 @@ void EpdiyDriver::deepSleep(EpdBus& bus) {
+   (void)bus;
+   // Redraw the completed sleep image on every pixel, unless it already was.
+   if (g_started && g_glassMatchesFront && !g_deepInk) drawFront(Draw::Gc16All);
++  controllerIdle(bus);
++}
++
++void EpdiyDriver::controllerIdle(EpdBus& bus) {
++  (void)bus;
+   if (!g_started) return;
+   xSemaphoreTake(g_powerLock, portMAX_DELAY);
+   powerOffLocked();
++  if (g_powered && g_powerOffTimer && esp_timer_start_once(g_powerOffTimer, kPowerHoldUs) != ESP_OK) {
++    LOG_ERR(TAG, "Could not schedule panel power-off retry");
++  }
+   xSemaphoreGive(g_powerLock);
+ }
+ 
+@@ -325,7 +350,7 @@ void EpdiyDriver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, R
+   g_basePending = false;  // a plain frame replaces any staged grayscale base
+   // Full and Half drive every pixel; driving only the changed ones left traces
+   // of earlier frames.
+-  Draw how = mode == RefreshMode::Fast ? Draw::Gc16Reinforced : Draw::Gc16All;
++  Draw how = mode == RefreshMode::Fast ? Draw::DuFast : Draw::Gc16All;
+   if (g_firstFrameAllPixels || g_resyncPending) {
+     how = Draw::Gc16All;
+   } else if (mode == RefreshMode::Fast && changed == 0 && g_glassMatchesFront) {
+diff --git a/libs/display/FreeInkDisplay/src/driver/EpdiyDriver.h b/libs/display/FreeInkDisplay/src/driver/EpdiyDriver.h
+index 80bd1f6..67a8f7a 100644
+--- a/libs/display/FreeInkDisplay/src/driver/EpdiyDriver.h
++++ b/libs/display/FreeInkDisplay/src/driver/EpdiyDriver.h
+@@ -37,6 +37,7 @@ class EpdiyDriver : public PanelDriver {
+   void begin(EpdBus& bus) override;
+   void deepSleep(EpdBus& bus) override;
+   void display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) override;
++  void controllerIdle(EpdBus& bus) override;
+ 
+   GrayscaleCapabilities grayscaleCapabilities(GrayscaleMode mode = GrayscaleMode::Overlay) const override {
+     if (mode != GrayscaleMode::Overlay) return {};
+diff --git a/libs/hardware/AudioManager/src/AudioManager.cpp b/libs/hardware/AudioManager/src/AudioManager.cpp
+index 487b209..5051366 100644
+--- a/libs/hardware/AudioManager/src/AudioManager.cpp
++++ b/libs/hardware/AudioManager/src/AudioManager.cpp
+@@ -10,7 +10,7 @@
+ #include <driver/i2s_std.h>
+ 
+ #include <memory>
+-#if FREEINK_DEVICE_METALIO_EINK4
++#if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
+ #include <MetalioAudio.h>
+ #endif
+ 
+@@ -113,7 +113,7 @@ bool AudioManager::begin() {
+   if (begun_) return true;
+   const auto& cfg = BoardConfig::ACTIVE.audio;
+   if (!present()) return false;
+-#if FREEINK_DEVICE_METALIO_EINK4
++#if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
+   if (cfg.output == BoardConfig::AudioOutput::MetalioModule) {
+     begun_ = metalio::acquireAudio(this, false);
+     return begun_;
+@@ -169,9 +169,9 @@ void AudioManager::codecMute(bool mute) {
+ }
+ 
+ void AudioManager::setAmp(bool on) {
+-#if FREEINK_DEVICE_METALIO_EINK4
++#if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
+   if (BoardConfig::ACTIVE.audio.output == BoardConfig::AudioOutput::MetalioModule) {
+-    if (!metalio::setAmplifier(on)) log_e("Metalio amplifier control failed");
++    if (!metalio::setPlaybackAmplifier(this, on)) log_e("Metalio amplifier control failed");
+     return;
+   }
+ #endif
+@@ -184,7 +184,7 @@ void AudioManager::powerDown() {
+   const auto& cfg = BoardConfig::ACTIVE.audio;
+   if (!begun_) return;
+   stop();
+-#if FREEINK_DEVICE_METALIO_EINK4
++#if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
+   if (cfg.output == BoardConfig::AudioOutput::MetalioModule) {
+     teardownI2s();
+     begun_ = false;
+@@ -240,10 +240,10 @@ bool AudioManager::parseWavHeader(const WavSource& source, WavInfo& info) {
+ }
+ 
+ bool AudioManager::ensureI2s(uint32_t sampleRate) {
+-#if FREEINK_DEVICE_METALIO_EINK4
++#if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
+   if (BoardConfig::ACTIVE.audio.output == BoardConfig::AudioOutput::MetalioModule) {
+     if (sampleRate != metalio::AUDIO_RATE || !metalio::startAudio(this, false)) return false;
+-    txChan_ = metalio::audioBus().tx;
++    txChan_ = metalio::audioChannel(this, false);
+     chanEnabled_ = true;
+     currentRate_ = sampleRate;
+     return true;
+@@ -305,7 +305,7 @@ bool AudioManager::ensureI2s(uint32_t sampleRate) {
+ }
+ 
+ void AudioManager::teardownI2s() {
+-#if FREEINK_DEVICE_METALIO_EINK4
++#if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
+   if (BoardConfig::ACTIVE.audio.output == BoardConfig::AudioOutput::MetalioModule) {
+     metalio::releaseAudio(this, false);
+     txChan_ = nullptr;
+@@ -333,7 +333,7 @@ bool AudioManager::play(const WavSource& source, bool loop) {
+     log_e("unsupported WAV (need 16-bit PCM, 1-2ch, 8-48 kHz)");
+     return false;
+   }
+-#if FREEINK_DEVICE_METALIO_EINK4
++#if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
+   if (BoardConfig::ACTIVE.audio.output == BoardConfig::AudioOutput::MetalioModule &&
+       (info.sampleRate != metalio::AUDIO_RATE || info.dataLength == 0 ||
+        info.dataLength % (info.channels * sizeof(int16_t)) != 0)) return false;
+@@ -358,7 +358,7 @@ bool AudioManager::play(const WavSource& source, bool loop) {
+   // Same shape as the OEM "musicTask" (high priority, core 0 — the Arduino
+   // loop owns core 1); 8K stack covers the on-stack sample buffers.
+   if (xTaskCreatePinnedToCore(taskEntry, "audio_play", 8192, this, 10, &task_, 0) != pdPASS) {
+-#if FREEINK_DEVICE_METALIO_EINK4
++#if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
+     if (BoardConfig::ACTIVE.audio.output == BoardConfig::AudioOutput::MetalioModule) {
+       metalio::stopAudio(this, false);
+       chanEnabled_ = false;
+@@ -392,7 +392,7 @@ bool AudioManager::playBuffer(const uint8_t* data, size_t len, bool loop) {
+ }
+ 
+ void AudioManager::stop() {
+-#if FREEINK_DEVICE_METALIO_EINK4
++#if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
+   if (BoardConfig::ACTIVE.audio.output == BoardConfig::AudioOutput::MetalioModule) {
+     if (!begun_) return;
+     stopRequested_ = true;
+@@ -417,7 +417,7 @@ void AudioManager::stop() {
+ 
+ void AudioManager::taskEntry(void* self) { static_cast<AudioManager*>(self)->taskLoop(); }
+ 
+-#if FREEINK_DEVICE_METALIO_EINK4
++#if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
+ void AudioManager::taskLoopMetalio() {
+   auto tx = static_cast<i2s_chan_handle_t>(txChan_);
+   // Fixed stack buffers, no allocations in the streaming loop. 128 frames
+@@ -441,7 +441,7 @@ void AudioManager::taskLoopMetalio() {
+     return bytes == 0;
+   };
+   ok = writeAll(slots, sizeof(slots));
+-  if (ok && !stopRequested_) ok = metalio::setAmplifier(true);
++  if (ok && !stopRequested_) ok = metalio::setPlaybackAmplifier(this, true);
+   while (ok && !stopRequested_) {
+     if (consumed == wav_.dataLength) {
+       if (!loop_ || !source_.seek(wav_.dataStart)) break;
+@@ -482,7 +482,7 @@ void AudioManager::taskLoopMetalio() {
+ #endif
+ 
+ void AudioManager::taskLoop() {
+-#if FREEINK_DEVICE_METALIO_EINK4
++#if FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
+   if (BoardConfig::ACTIVE.audio.output == BoardConfig::AudioOutput::MetalioModule) {
+     taskLoopMetalio();
+     return;
+@@ -517,13 +517,7 @@ void AudioManager::taskLoop() {
+       if (want > left) want = left;
+     }
+     want &= ~(size_t)3;  // keep sample alignment (16-bit stereo frames)
+-    if (want < 4) {
+-      if (wav_.dataLength > 0) {
+-        consumed = wav_.dataLength;  // partial trailing frame: end of data, not the next chunk
+-        continue;
+-      }
+-      want = 4;
+-    }
++    if (want < 4) want = 4;
+ 
+     const int n = source_.read(inBuf, want);
+     if (n <= 0) {
+diff --git a/libs/hardware/BoardConfig/include/BoardConfig.h b/libs/hardware/BoardConfig/include/BoardConfig.h
+index 631654b..b8ab780 100644
+--- a/libs/hardware/BoardConfig/include/BoardConfig.h
++++ b/libs/hardware/BoardConfig/include/BoardConfig.h
+@@ -382,7 +382,7 @@
+ #define FREEINK_CAP_COLOR (FREEINK_DEVICE_M5)
+ #endif
+ #ifndef FREEINK_CAP_AUDIO
+-#define FREEINK_CAP_AUDIO (FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_M5 || FREEINK_DEVICE_METALIO_EINK4)
++#define FREEINK_CAP_AUDIO (FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_M5 || FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS)
+ #endif
+ // Microphone capture (PDM or module I2S). Separate from FREEINK_CAP_AUDIO (output): the
+ // Sticky has a PDM mic but no output codec. The Microphone lib compiles its
+@@ -1946,7 +1946,8 @@ constexpr BoardProfile METALIO_EINK4_PLUS = {
+      PIN_UNASSIGNED, true, false, true, true},
+     // Match vendor PWM timing and resolution.
+     {6, 20000, 10, true, 7},
+-    NO_AUDIO,
++    {AudioOutput::MetalioModule, 42, 43, 44, PIN_UNASSIGNED, PIN_UNASSIGNED, true,
++     PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, 0, PIN_UNASSIGNED},
+     NO_LEDS,
+     NO_FLIP,
+     // SDMMC 4-bit on the S31's dedicated SDIO pads: CLK24 CMD25 D0=20 D1=21 D2=22 D3=23.
+diff --git a/libs/hardware/BoardConfig/include/MetalioAudio.h b/libs/hardware/BoardConfig/include/MetalioAudio.h
+index 3c311e3..f7164fb 100644
+--- a/libs/hardware/BoardConfig/include/MetalioAudio.h
++++ b/libs/hardware/BoardConfig/include/MetalioAudio.h
+@@ -1,15 +1,36 @@
+ #pragma once
+ 
+ // Shared by AudioManager and Microphone. Only include in Metalio audio paths.
+-// Lifecycle calls belong to one hardware/control task. One reader and one
+-// writer may stream concurrently; end/powerDown must not race their own I/O.
++// Serialize control and UART access. An owner must finish its I/O before
++// releasing its direction. The opposite direction may stream concurrently.
+ #include <BoardConfig.h>
++#if FREEINK_DEVICE_METALIO_EINK4_PLUS
++#include <MetalioEInk4PlusBoard.h>
++#endif
+ #include <HardwareSerial.h>
+ #include <driver/i2s_std.h>
+ #include <detail/MetalioPcm.h>
+ 
++#include <cstring>
++#include <mutex>
++#include <string>
++#include <vector>
++
+ namespace freeink { namespace metalio {
+ constexpr uint32_t AUDIO_RATE = 16000;
++constexpr uint32_t DMA_DESCRIPTORS = 6;
++constexpr uint32_t DMA_FRAMES_PER_DESCRIPTOR = 240;
++constexpr uint32_t TX_DMA_FRAMES = DMA_DESCRIPTORS * DMA_FRAMES_PER_DESCRIPTOR;
++
++enum class BtAudioMode : uint8_t {
++  Speaker = 1,      // Mode 1: device speaker + mic (AT+RX=2 -> AT+MODE=1)
++  HeadsetTx = 2,    // Mode 2: BT TX to headphones/speaker (AT+TX=1 -> AT+MODE=2)
++};
++
++struct BtAudioDevice {
++  char address[13];
++  char name[64];
++};
+ 
+ struct AudioBus {
+   i2s_chan_handle_t tx = nullptr;
+@@ -18,7 +39,18 @@ struct AudioBus {
+   const void* microphone = nullptr;
+   bool txEnabled = false;
+   bool rxEnabled = false;
+-  HardwareSerial uart{2};
++  bool uartOpen = false;
++  bool uartConfigured = false;
++  bool keepBtAlive = false;
++  bool playing = false;
++  BtAudioMode btMode = BtAudioMode::Speaker;
++  bool scanning = false;
++  bool connecting = false;
++  bool connected = false;
++  HardwareSerial uart{FREEINK_DEVICE_METALIO_EINK4_PLUS ? 1 : 2};
++  std::string rxLine;
++  std::vector<BtAudioDevice> foundDevices;
++  std::string statusText = "Mode 1: Speaker";
+ };
+ 
+ inline AudioBus& audioBus() {
+@@ -26,7 +58,267 @@ inline AudioBus& audioBus() {
+   return bus;
+ }
+ 
++inline std::recursive_mutex& audioControlMutex() {
++  static std::recursive_mutex mutex;
++  return mutex;
++}
++
++inline BtAudioMode btAudioMode() {
++  std::lock_guard lock(audioControlMutex());
++  return audioBus().btMode;
++}
++
++struct BtAudioStatus {
++  BtAudioMode btMode;
++  bool scanning;
++  std::vector<BtAudioDevice> foundDevices;
++  std::string statusText;
++};
++
++inline BtAudioStatus btAudioStatus() {
++  std::lock_guard lock(audioControlMutex());
++  const auto& b = audioBus();
++  return {b.btMode, b.scanning, b.foundDevices, b.statusText};
++}
++
++inline i2s_chan_handle_t audioChannel(const void* owner, bool input) {
++  std::lock_guard lock(audioControlMutex());
++  const auto& b = audioBus();
++  if ((input ? b.microphone : b.speaker) != owner) return nullptr;
++  return input ? b.rx : b.tx;
++}
++
++inline bool setPlaybackAmplifier(const void* owner, bool playing) {
++  std::lock_guard lock(audioControlMutex());
++  auto& b = audioBus();
++  if (b.speaker != owner) return false;
++  b.playing = playing;
++#if FREEINK_DEVICE_METALIO_EINK4_PLUS
++  return freeink::metalioplus::setOutput(freeink::metalioplus::PIN_AMP_ENABLE,
++                                         b.btMode == BtAudioMode::Speaker && playing);
++#else
++  return setAmplifier(b.btMode == BtAudioMode::Speaker && playing);
++#endif
++}
++
++inline void closeBtUartIfIdle() {
++  std::lock_guard lock(audioControlMutex());
++  auto& b = audioBus();
++  if (!b.speaker && !b.microphone && !b.keepBtAlive && b.uartOpen) {
++    b.uart.end();
++    b.uartOpen = false;
++    b.uartConfigured = false;
++    b.rxLine.clear();
++  }
++}
++
++inline bool isHexChar(char c) {
++  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
++}
++
++// Caller holds audioControlMutex() and has opened the UART.
++inline bool configureBtMode(AudioBus& b, BtAudioMode mode) {
++  const bool speaker = mode == BtAudioMode::Speaker;
++  const char* preCmd = speaker ? "AT+RX=2\r\n" : "AT+TX=1\r\n";
++  const char* modeCmd = speaker ? "AT+MODE=1\r\n" : "AT+MODE=2\r\n";
++#if FREEINK_DEVICE_METALIO_EINK4_PLUS
++  freeink::metalioplus::setOutput(freeink::metalioplus::PIN_AMP_ENABLE, false);
++#else
++  setAmplifier(false);
++#endif
++  bool sent = b.uart.print(preCmd) == std::strlen(preCmd);
++  if (sent) {
++    b.uart.flush();
++    delay(700);
++    sent = b.uart.print(modeCmd) == std::strlen(modeCmd);
++    if (sent) b.uart.flush();
++  }
++  b.uartConfigured = sent;
++  if (sent) {
++    b.btMode = mode;
++    b.scanning = b.connecting = b.connected = false;
++    b.foundDevices.clear();
++    b.keepBtAlive = !speaker;
++    b.statusText = speaker ? "Mode 1: Speaker" : "Mode 2: BT Headset TX";
++  } else {
++    b.statusText = "Bluetooth mode change failed";
++  }
++#if FREEINK_DEVICE_METALIO_EINK4_PLUS
++  freeink::metalioplus::setOutput(freeink::metalioplus::PIN_AMP_ENABLE,
++                                  b.btMode == BtAudioMode::Speaker && b.playing);
++#else
++  setAmplifier(b.btMode == BtAudioMode::Speaker && b.playing);
++#endif
++  return sent;
++}
++
++inline bool ensureBtUart(bool applyMode = true) {
++  std::lock_guard lock(audioControlMutex());
++  auto& b = audioBus();
++  if (!b.uartOpen) {
++#if FREEINK_DEVICE_METALIO_EINK4_PLUS
++    if (!freeink::metalioplus::ensureBooted() ||
++        !freeink::metalioplus::setOutput(freeink::metalioplus::PIN_AMP_ENABLE, false))
++      return false;
++    b.uart.begin(115200, SERIAL_8N1, 38, 39);
++#else
++    if (!ensureBooted() || !setAmplifier(false)) return false;
++    b.uart.begin(115200, SERIAL_8N1, 47, 48);
++#endif
++    b.uartOpen = true;
++  }
++  if (!applyMode || b.uartConfigured || configureBtMode(b, b.btMode)) return true;
++  closeBtUartIfIdle();
++  return false;
++}
++
++inline bool setBtAudioMode(BtAudioMode mode) {
++  std::lock_guard lock(audioControlMutex());
++  if (!ensureBtUart(false)) return false;
++  const bool configured = configureBtMode(audioBus(), mode);
++  closeBtUartIfIdle();
++  return configured;
++}
++
++inline bool startBtScan() {
++  std::lock_guard lock(audioControlMutex());
++  if (audioBus().btMode != BtAudioMode::HeadsetTx) return false;
++  if (!ensureBtUart(false)) return false;
++  auto& b = audioBus();
++  b.foundDevices.clear();
++  b.scanning = true;
++  b.statusText = "Scanning...";
++  b.uart.print("AT+INQUIRING\r\n");
++  b.uart.flush();
++  return true;
++}
++
++inline bool connectBtDevice(const char* address) {
++  std::lock_guard lock(audioControlMutex());
++  if (audioBus().btMode != BtAudioMode::HeadsetTx) return false;
++  if (!address || std::strlen(address) != 12) return false;
++  if (!ensureBtUart(false)) return false;
++  auto& b = audioBus();
++  b.scanning = false;
++  b.connecting = true;
++  b.connected = false;
++  b.statusText = std::string("Connecting ") + address;
++  b.uart.print("AT+CONNECT=");
++  b.uart.print(address);
++  b.uart.print("\r\n");
++  b.uart.flush();
++  return true;
++}
++
++inline bool toggleBtPlayPause() {
++  std::lock_guard lock(audioControlMutex());
++  if (audioBus().btMode != BtAudioMode::HeadsetTx) return false;
++  if (!ensureBtUart(false)) return false;
++  auto& b = audioBus();
++  b.uart.print("AT+PP=1\r\n");
++  b.uart.flush();
++  return true;
++}
++
++inline void handleBtResponseLine(std::string line) {
++  std::lock_guard lock(audioControlMutex());
++  while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) {
++    line.pop_back();
++  }
++  size_t start = 0;
++  while (start < line.size() && line[start] == ' ') ++start;
++  if (start > 0) line = line.substr(start);
++  if (line.empty()) return;
++
++  auto& b = audioBus();
++  // The command path owns routing. A delayed acknowledgment for an earlier
++  // mode must not change the amplifier or close a live headset UART.
++  if (line.find("SET MODE") != std::string::npos) return;
++  if (line.find("INQUIRING START") != std::string::npos) {
++    b.scanning = true;
++    b.foundDevices.clear();
++    b.statusText = "Scanning...";
++    return;
++  }
++  if (line.rfind("AT+BT:", 0) == 0 && line.size() >= 18) {
++    const std::string payload = line.substr(6);
++    bool validHex = true;
++    for (int i = 0; i < 12; ++i) {
++      if (!isHexChar(payload[i])) {
++        validHex = false;
++        break;
++      }
++    }
++    if (validHex) {
++      BtAudioDevice dev{};
++      std::memcpy(dev.address, payload.c_str(), 12);
++      dev.address[12] = '\0';
++      const char* nameSrc = payload.c_str() + 12;
++      std::strncpy(dev.name, nameSrc, sizeof(dev.name) - 1);
++      dev.name[sizeof(dev.name) - 1] = '\0';
++      bool duplicate = false;
++      for (const auto& existing : b.foundDevices) {
++        if (std::strcmp(existing.address, dev.address) == 0) {
++          duplicate = true;
++          break;
++        }
++      }
++      if (!duplicate) b.foundDevices.push_back(dev);
++      b.statusText = std::string("Found: ") + (dev.name[0] ? dev.name : dev.address);
++    }
++    return;
++  }
++  if (line.find("INQ COMPLETE") != std::string::npos) {
++    b.scanning = false;
++    b.statusText = "Scan done (" + std::to_string(b.foundDevices.size()) + ")";
++    return;
++  }
++  if (line.find("CONNECTING") != std::string::npos) {
++    b.connecting = true;
++    b.statusText = "Connecting...";
++    return;
++  }
++  if (line.find("CONNECT SUCCESS") != std::string::npos) {
++    b.connecting = false;
++    b.connected = true;
++    b.statusText = "Connected";
++    return;
++  }
++  if (line.find("CONNECT TIMEOUT") != std::string::npos) {
++    b.connecting = false;
++    b.connected = false;
++    b.statusText = "Connect timeout";
++    return;
++  }
++  if (line.find("DISCONNECT") != std::string::npos) {
++    b.connected = false;
++    b.connecting = false;
++    b.statusText = "Disconnected";
++  }
++}
++
++inline bool pollBtUart() {
++  std::lock_guard lock(audioControlMutex());
++  auto& b = audioBus();
++  if (!b.uartOpen) return false;
++  bool updated = false;
++  for (size_t bytes = 0; bytes < 512 && b.uart.available() > 0; ++bytes) {
++    const int ch = b.uart.read();
++    if (ch < 0) break;
++    if (ch == '\n') {
++      handleBtResponseLine(b.rxLine);
++      b.rxLine.clear();
++      updated = true;
++    } else if (b.rxLine.size() < 256) {
++      b.rxLine.push_back(static_cast<char>(ch));
++    }
++  }
++  closeBtUartIfIdle();
++  return updated;
++}
++
+ inline void destroyAudioBus() {
++  std::lock_guard lock(audioControlMutex());
+   auto& b = audioBus();
+   if (b.txEnabled) i2s_channel_disable(b.tx);
+   if (b.rxEnabled) i2s_channel_disable(b.rx);
+@@ -34,26 +326,23 @@ inline void destroyAudioBus() {
+   if (b.tx) i2s_del_channel(b.tx);
+   if (b.rx) i2s_del_channel(b.rx);
+   b.tx = b.rx = nullptr;
+-  b.uart.end();
++  closeBtUartIfIdle();
+ }
+ 
+ inline bool acquireAudio(const void* owner, bool input) {
++  std::lock_guard lock(audioControlMutex());
+   auto& b = audioBus();
+   const void*& slot = input ? b.microphone : b.speaker;
+   if (slot) return slot == owner;
+   if (!b.tx) {
+-    if (!ensureBooted() || !setAmplifier(false)) return false;
+-    // Vendor InitializeBTAudio/BtDefaultModeTask: UART2, mode 1 supplies clocks.
+-    b.uart.begin(115200, SERIAL_8N1, 47, 48);
+-    if (b.uart.print("AT+RX=2\r\n") != 9) { b.uart.end(); return false; }
+-    b.uart.flush();
+-    delay(700);
+-    if (b.uart.print("AT+MODE=1\r\n") != 11) { b.uart.end(); return false; }
+-    b.uart.flush();
++    if (!ensureBtUart(true)) return false;
+ 
+     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_SLAVE);
+     chan.auto_clear = true;
+-    if (i2s_new_channel(&chan, &b.tx, &b.rx) != ESP_OK) {
++    chan.dma_desc_num = DMA_DESCRIPTORS;
++    chan.dma_frame_num = DMA_FRAMES_PER_DESCRIPTOR;
++    const bool hasMic = BoardConfig::ACTIVE.mic.data != BoardConfig::PIN_UNASSIGNED;
++    if (i2s_new_channel(&chan, &b.tx, hasMic ? &b.rx : nullptr) != ESP_OK) {
+       destroyAudioBus();
+       return false;
+     }
+@@ -64,9 +353,9 @@ inline bool acquireAudio(const void* owner, bool input) {
+     cfg.gpio_cfg.bclk = static_cast<gpio_num_t>(BoardConfig::ACTIVE.audio.bclk);
+     cfg.gpio_cfg.ws = static_cast<gpio_num_t>(BoardConfig::ACTIVE.audio.lrclk);
+     cfg.gpio_cfg.dout = static_cast<gpio_num_t>(BoardConfig::ACTIVE.audio.dout);
+-    cfg.gpio_cfg.din = static_cast<gpio_num_t>(BoardConfig::ACTIVE.mic.data);
++    cfg.gpio_cfg.din = hasMic ? static_cast<gpio_num_t>(BoardConfig::ACTIVE.mic.data) : I2S_GPIO_UNUSED;
+     if (i2s_channel_init_std_mode(b.tx, &cfg) != ESP_OK ||
+-        i2s_channel_init_std_mode(b.rx, &cfg) != ESP_OK) {
++        (hasMic && i2s_channel_init_std_mode(b.rx, &cfg) != ESP_OK)) {
+       destroyAudioBus();
+       return false;
+     }
+@@ -76,6 +365,7 @@ inline bool acquireAudio(const void* owner, bool input) {
+ }
+ 
+ inline bool startAudio(const void* owner, bool input) {
++  std::lock_guard lock(audioControlMutex());
+   auto& b = audioBus();
+   if ((input ? b.microphone : b.speaker) != owner) return false;
+   bool& enabled = input ? b.rxEnabled : b.txEnabled;
+@@ -85,18 +375,22 @@ inline bool startAudio(const void* owner, bool input) {
+   return true;
+ }
+ 
+-inline void stopAudio(const void* owner, bool input) {
++inline bool stopAudio(const void* owner, bool input) {
++  std::lock_guard lock(audioControlMutex());
+   auto& b = audioBus();
+-  if ((input ? b.microphone : b.speaker) != owner) return;
++  if ((input ? b.microphone : b.speaker) != owner) return false;
+   bool& enabled = input ? b.rxEnabled : b.txEnabled;
+-  if (enabled) i2s_channel_disable(input ? b.rx : b.tx);
++  if (enabled && i2s_channel_disable(input ? b.rx : b.tx) != ESP_OK) return false;
+   enabled = false;
++  return true;
+ }
+ 
+ inline void releaseAudio(const void* owner, bool input) {
++  std::lock_guard lock(audioControlMutex());
+   auto& b = audioBus();
+   const void*& slot = input ? b.microphone : b.speaker;
+   if (slot != owner) return;
++  if (!input) setPlaybackAmplifier(owner, false);
+   stopAudio(owner, input);
+   slot = nullptr;
+   if (!b.speaker && !b.microphone) destroyAudioBus();
+diff --git a/libs/hardware/BoardConfig/include/MetalioEInk4PlusBoard.h b/libs/hardware/BoardConfig/include/MetalioEInk4PlusBoard.h
+index 901352d..5bf9b59 100644
+--- a/libs/hardware/BoardConfig/include/MetalioEInk4PlusBoard.h
++++ b/libs/hardware/BoardConfig/include/MetalioEInk4PlusBoard.h
+@@ -191,28 +191,14 @@ inline void powerOff() {
+   }
+ }
+ 
+-// Stays awake on the sleep screen and restarts on the next power-key press:
+-// the last resort when neither the power cut nor a key-wake deep sleep works.
+-[[noreturn]] inline void waitForPowerKeyThenRestart() {
+-  while (readPressedKeys() & (1u << PIN_POWER_KEY)) delay(50);  // the press that slept
+-  for (;;) {
+-    if (readPressedKeys() & (1u << PIN_POWER_KEY)) esp_restart();
+-    delay(100);
+-  }
+-}
+-
+-// Readies a deep sleep that wakes on the expander's INT (GPIO2): waits for the
+-// power key that requested sleep to be released, then reads the input port to
+-// release INT. Returns true when INT idles high; INT held low (a key down, or
+-// the accelerometer's INT1 asserting) would end the sleep at once. Any expander
+-// input can wake the board this way, so check powerKeyHeld() after the wake.
+-inline bool prepareKeyWake() {
+-  while (readPressedKeys() & (1u << PIN_POWER_KEY)) delay(50);  // the press that slept
+-  delay(50);
+-  uint16_t inputs;
+-  readInputs(inputs);
++// Reading the input port acknowledges INT. Only arm once the key is released
++// and INT idles high. A failed read leaves the caller's last key state intact.
++inline bool prepareKeyWake(bool& keyHeld) {
+   pinMode(EXPANDER_INT_GPIO, INPUT_PULLUP);
+-  return digitalRead(EXPANDER_INT_GPIO) == HIGH;
++  uint16_t inputs;
++  if (!readInputs(inputs)) return false;
++  keyHeld = !((inputs >> PIN_POWER_KEY) & 1u);
++  return !keyHeld && digitalRead(EXPANDER_INT_GPIO) == HIGH;
+ }
+ 
+ // True when the power key is held now; for checking a deep-sleep wake.
+diff --git a/libs/hardware/InputManager/include/InputManager.h b/libs/hardware/InputManager/include/InputManager.h
+index 503a9c3..6103efd 100644
+--- a/libs/hardware/InputManager/include/InputManager.h
++++ b/libs/hardware/InputManager/include/InputManager.h
+@@ -408,6 +408,7 @@ class InputManager {
+   uint8_t* touchQueueStorage = nullptr;
+   std::atomic<bool> touchWorkerStop{false};
+   std::atomic<bool> touchWorkerRunning{false};
++  std::atomic<bool> touchTaskWithCaps{false};
+   std::atomic<bool> touchQueueOverflow{false};
+   std::atomic<uint32_t> touchGeneration{0};
+   std::atomic<uint32_t> lastCapturedContactAt{0};
+diff --git a/libs/hardware/InputManager/src/InputManager.cpp b/libs/hardware/InputManager/src/InputManager.cpp
+index 11e3aed..ac9a49e 100644
+--- a/libs/hardware/InputManager/src/InputManager.cpp
++++ b/libs/hardware/InputManager/src/InputManager.cpp
+@@ -64,7 +64,21 @@ int absInt(const int value) { return value < 0 ? -value : value; }
+ 
+ #if FREEINK_TOUCH_CST816S
+ volatile bool cstInterrupt = false;
+-void IRAM_ATTR cstTouchInterrupt() { cstInterrupt = true; }
++#if FREEINK_TOUCH_CST816S && FREEINK_DEVICE_METALIO_EINK4_PLUS && defined(ESP_PLATFORM)
++static std::atomic<TaskHandle_t> s_touchTaskHandle{nullptr};
++#endif
++
++void IRAM_ATTR cstTouchInterrupt() {
++  cstInterrupt = true;
++#if FREEINK_TOUCH_CST816S && FREEINK_DEVICE_METALIO_EINK4_PLUS && defined(ESP_PLATFORM)
++  TaskHandle_t h = s_touchTaskHandle.load(std::memory_order_relaxed);
++  if (h != nullptr) {
++    BaseType_t higherWoken = pdFALSE;
++    vTaskNotifyGiveFromISR(h, &higherWoken);
++    if (higherWoken == pdTRUE) portYIELD_FROM_ISR();
++  }
++#endif
++}
+ #endif
+ 
+ #if FREEINK_DEVICE_ONEPAGE
+@@ -367,11 +381,33 @@ bool InputManager::beginBufferedTouch() {
+   lastCapturedContactAt = bufferedTouchAt;
+   touchWorkerRunning = true;
+   // SDK owns the queue and task until endBufferedTouch(); no hot-path allocations.
++#if FREEINK_DEVICE_METALIO_EINK4_PLUS && defined(ESP_PLATFORM)
++  TaskHandle_t taskHandle = nullptr;
++  bool withCaps = true;
++  BaseType_t created = xTaskCreateWithCaps(bufferedTouchTask, "fi_touch", 4096, this, 2, &taskHandle,
++                                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++  if (created != pdPASS) {
++    withCaps = false;
++    created = xTaskCreate(bufferedTouchTask, "fi_touch", 4096, this, 2, &taskHandle);
++  }
++  if (created != pdPASS) {
++    touchWorkerRunning = false;
++    endBufferedTouch();
++    return false;
++  }
++  touchTaskWithCaps = withCaps;
++  s_touchTaskHandle.store(taskHandle, std::memory_order_release);
++  if (BoardConfig::ACTIVE.touch.irq >= 0) {
++    pinMode(BoardConfig::ACTIVE.touch.irq, INPUT_PULLUP);
++    attachInterrupt(digitalPinToInterrupt(BoardConfig::ACTIVE.touch.irq), cstTouchInterrupt, FALLING);
++  }
++#else
+   if (xTaskCreate(bufferedTouchTask, "fi_touch", 4096, this, 2, nullptr) != pdPASS) {
+     touchWorkerRunning = false;
+     endBufferedTouch();
+     return false;
+   }
++#endif
+   return true;
+ #else
+   return false;
+@@ -380,7 +416,19 @@ bool InputManager::beginBufferedTouch() {
+ 
+ void InputManager::endBufferedTouch() {
+ #if FREEINK_TOUCH_CST816S && (FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS)
++#if FREEINK_DEVICE_METALIO_EINK4_PLUS && defined(ESP_PLATFORM)
++  // Detach touch IRQ before clearing s_touchTaskHandle so the ISR on the other
++  // core cannot notify a task handle that is being deleted.
++  if (BoardConfig::ACTIVE.touch.irq >= 0) {
++    detachInterrupt(digitalPinToInterrupt(BoardConfig::ACTIVE.touch.irq));
++  }
++  s_touchTaskHandle.store(nullptr, std::memory_order_release);
++  // Allow any in-flight ISR on the other core to finish before stopping the task.
++  vTaskDelay(pdMS_TO_TICKS(1));
++  touchWorkerStop = true;
++#else
+   touchWorkerStop = true;
++#endif
+   // Let an in-flight I2C read release the shared bus before stopping.
+   while (touchWorkerRunning.load()) vTaskDelay(pdMS_TO_TICKS(1));
+   if (touchQueue) {
+@@ -425,10 +473,25 @@ void InputManager::bufferedTouchTask(void* arg) {
+   auto* self = static_cast<InputManager*>(arg);
+   while (!self->touchWorkerStop.load()) {
+     self->captureTouchSample();
+-    vTaskDelay(pdMS_TO_TICKS(10));
++    const bool idle = (millis() - self->lastCapturedContactAt.load(std::memory_order_relaxed)) >= 500;
++#if FREEINK_DEVICE_METALIO_EINK4_PLUS && defined(ESP_PLATFORM)
++    (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(idle ? 30 : 10));
++#else
++    vTaskDelay(pdMS_TO_TICKS(idle ? 30 : 10));
++#endif
+   }
++#if FREEINK_DEVICE_METALIO_EINK4_PLUS && defined(ESP_PLATFORM)
++  const bool withCaps = self->touchTaskWithCaps.exchange(false, std::memory_order_acq_rel);
++  self->touchWorkerRunning = false;
++  if (withCaps) {
++    vTaskDeleteWithCaps(nullptr);
++  } else {
++    vTaskDelete(nullptr);
++  }
++#else
+   self->touchWorkerRunning = false;
+   vTaskDelete(nullptr);
++#endif
+ }
+ 
+ void InputManager::captureTouchSample() {
+@@ -1972,7 +2035,8 @@ void InputManager::beginCst816s() {
+   if (!Wire.begin(t.sda, t.scl, 400000)) return;
+   Wire.setTimeOut(10);
+ #if FREEINK_DEVICE_METALIO_EINK4_PLUS
+-  // FT6336U polling mode (as the vendor firmware): INT stays low while touched.
++  // FT6336U polling mode (as the vendor firmware): INT stays low while touched
++  // (still fires a FALLING edge on touch-down to wake bufferedTouchTask).
+   if (BoardConfig::isMetalioEInk4Plus()) ft5x06WriteReg(0xA4, 0x00);
+ #endif
+   cstVirtualButtons = 0;
+diff --git a/libs/hardware/MetalioPlusBoard/include/MetalioPlusEpdBoard.h b/libs/hardware/MetalioPlusBoard/include/MetalioPlusEpdBoard.h
+index 3a6c26d..1d82573 100644
+--- a/libs/hardware/MetalioPlusBoard/include/MetalioPlusEpdBoard.h
++++ b/libs/hardware/MetalioPlusBoard/include/MetalioPlusEpdBoard.h
+@@ -26,6 +26,7 @@ const EpdBoardDefinition& epdBoard();
+ 
+ // True after the last epd_poweron() brought the TPS65185 rails up.
+ bool panelPowerGood();
++bool panelPowerOffSucceeded();
+ 
+ }  // namespace metalioplus
+ }  // namespace freeink
+diff --git a/libs/hardware/MetalioPlusBoard/src/MetalioPlusEpdBoard.cpp b/libs/hardware/MetalioPlusBoard/src/MetalioPlusEpdBoard.cpp
+index 31ea8fc..6c5f616 100644
+--- a/libs/hardware/MetalioPlusBoard/src/MetalioPlusEpdBoard.cpp
++++ b/libs/hardware/MetalioPlusBoard/src/MetalioPlusEpdBoard.cpp
+@@ -79,15 +79,16 @@ bool tpsRead(uint8_t reg, uint8_t& value) {
+ 
+ // EPDiy calls set_ctrl around every frame; setOutputs() skips unchanged lines.
+ // Retried because a lost write while powering down would leave VCOM on the glass.
+-void writeTpsLines() {
+-  if (!expanderOk) return;
++bool writeTpsLines() {
++  if (!expanderOk) return false;
+   const uint16_t value = (tpsWakeup ? 1u << PIN_TPS_WAKEUP : 0) | (tpsPwrup ? 1u << PIN_TPS_PWRUP : 0) |
+                          (tpsVcomCtrl ? 1u << PIN_TPS_VCOM_CTRL : 0);
+   for (int attempt = 0; attempt < 3; ++attempt) {
+-    if (setOutputs(TPS_LINES, value)) return;
++    if (setOutputs(TPS_LINES, value)) return true;
+     delay(2);
+   }
+   ESP_LOGE(TAG, "TPS65185 control lines not written");
++  return false;
+ }
+ 
+ bool waitPowerGoodPin(uint32_t timeoutMs) {
+@@ -161,6 +162,8 @@ void boardSetCtrl(epd_ctrl_state_t* state, const epd_ctrl_state_t* const mask) {
+   if (mask->ep_output_enable || mask->ep_mode || mask->ep_stv) writeTpsLines();
+ }
+ 
++bool powerOffSucceeded = false;
++
+ void boardPowerOff(epd_ctrl_state_t* state) {
+   const epd_ctrl_state_t mask = {.ep_output_enable = true, .ep_mode = true, .ep_stv = true};
+   state->ep_stv = false;
+@@ -173,7 +176,7 @@ void boardPowerOff(epd_ctrl_state_t* state) {
+   boardSetCtrl(state, &mask);
+   delay(1);
+   tpsWakeup = false;
+-  boardSetCtrl(state, &mask);
++  powerOffSucceeded = writeTpsLines();
+   tpsOk = false;
+ }
+ 
+@@ -283,6 +286,7 @@ const EpdBoardDefinition BOARD = {
+ const EpdBoardDefinition& epdBoard() { return BOARD; }
+ 
+ bool panelPowerGood() { return tpsOk; }
++bool panelPowerOffSucceeded() { return powerOffSucceeded; }
+ 
+ }  // namespace metalioplus
+ }  // namespace freeink
+diff --git a/libs/hardware/PowerManager/include/PowerManager.h b/libs/hardware/PowerManager/include/PowerManager.h
+index 559f8a3..5321208 100644
+--- a/libs/hardware/PowerManager/include/PowerManager.h
++++ b/libs/hardware/PowerManager/include/PowerManager.h
+@@ -28,7 +28,7 @@ class PowerManager {
+   // the low level) using the SoC-correct source (ext1 on Xtensa, gpio on RISC-V).
+   // Use for extra wake lines beyond the power button — a touch INT, a second
+   // button, an IO-expander INT. The pins must be RTC-capable on ext1 parts.
+-  static void armWakeOnPins(uint64_t gpioMask, bool wakeLow = true);
++  static bool armWakeOnPins(uint64_t gpioMask, bool wakeLow = true);
+ 
+   // Poll the power-button GPIO (raw read, with the matching pull) until released,
+   // so deep sleep isn't immediately cancelled by a still-held press.
+diff --git a/libs/hardware/PowerManager/src/PowerManager.cpp b/libs/hardware/PowerManager/src/PowerManager.cpp
+index fd32f5e..38b6bc7 100644
+--- a/libs/hardware/PowerManager/src/PowerManager.cpp
++++ b/libs/hardware/PowerManager/src/PowerManager.cpp
+@@ -34,7 +34,7 @@ struct AbortedSleepRecord {
+ RTC_NOINIT_ATTR uint32_t abortedSleepMagic;
+ RTC_NOINIT_ATTR AbortedSleepRecord abortedSleepRecord;
+ 
+-void PowerManager::armWakeOnPins(uint64_t gpioMask, bool wakeLow) {
++bool PowerManager::armWakeOnPins(uint64_t gpioMask, bool wakeLow) {
+ #if SOC_PM_SUPPORT_EXT1_WAKEUP
+   // Xtensa (S3/S2, classic ESP32): RTC ext1. Pins must be RTC GPIOs.
+   //
+@@ -47,7 +47,7 @@ void PowerManager::armWakeOnPins(uint64_t gpioMask, bool wakeLow) {
+ #else
+   const esp_sleep_ext1_wakeup_mode_t lowMode = ESP_EXT1_WAKEUP_ANY_LOW;
+ #endif
+-  esp_sleep_enable_ext1_wakeup(gpioMask, wakeLow ? lowMode : ESP_EXT1_WAKEUP_ANY_HIGH);
++  if (esp_sleep_enable_ext1_wakeup(gpioMask, wakeLow ? lowMode : ESP_EXT1_WAKEUP_ANY_HIGH) != ESP_OK) return false;
+   // ext1 hands each pad to the RTC domain for sleep, where the digital pull from
+   // pinMode() does not apply and esp_sleep_config_gpio_isolate() floats the pad.
+   // Set the idle-level pull in the RTC domain and keep that domain powered so it
+@@ -66,9 +66,11 @@ void PowerManager::armWakeOnPins(uint64_t gpioMask, bool wakeLow) {
+       rtc_gpio_pulldown_en(g);
+     }
+   }
++  return true;
+ #elif SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP
+   // RISC-V (C3/C6/H2): the deep-sleep "gpio" wakeup source.
+-  esp_deep_sleep_enable_gpio_wakeup(gpioMask, wakeLow ? ESP_GPIO_WAKEUP_GPIO_LOW : ESP_GPIO_WAKEUP_GPIO_HIGH);
++  return esp_deep_sleep_enable_gpio_wakeup(gpioMask, wakeLow ? ESP_GPIO_WAKEUP_GPIO_LOW : ESP_GPIO_WAKEUP_GPIO_HIGH) ==
++         ESP_OK;
+ #else
+ #error "FreeInk PowerManager: target has no supported deep-sleep GPIO wakeup source"
+ #endif
+@@ -81,8 +83,7 @@ bool PowerManager::armPowerButtonWakeup() {
+ 
+   // Hold the idle level with the opposite pull so the line is defined in sleep.
+   pinMode(pin, activeHigh ? INPUT_PULLDOWN : INPUT_PULLUP);
+-  armWakeOnPins(1ULL << pin, /*wakeLow=*/!activeHigh);
+-  return true;
++  return armWakeOnPins(1ULL << pin, /*wakeLow=*/!activeHigh);
+ }
+ 
+ void PowerManager::waitForPowerButtonRelease() {
+diff --git a/libs/network/BleKeyboardHost/src/BleKeyboardHost.cpp b/libs/network/BleKeyboardHost/src/BleKeyboardHost.cpp
+index deec2ce..d9fc08e 100644
+--- a/libs/network/BleKeyboardHost/src/BleKeyboardHost.cpp
++++ b/libs/network/BleKeyboardHost/src/BleKeyboardHost.cpp
+@@ -717,7 +717,7 @@ bool BleKeyboardHost::begin(const char* hostName) {
+   // interval 1.25ms, timeout 10ms) so a slow page render can't sever the connection.
+   // Peripheral-initiated updates are still rejected (see onConnParamsUpdateRequest), so
+   // these host-chosen params hold for the life of the link.
+-  g_client->setConnectionParams(/*minInterval=*/12, /*maxInterval=*/24, /*latency=*/0, /*timeout=*/800);
++  g_client->setConnectionParams(/*minInterval=*/24, /*maxInterval=*/48, /*latency=*/2, /*timeout=*/800);
+   g_client->setClientCallbacks(&g_clientCb, false);
+ 
+   xTaskCreate(connTaskFn, "ble-conn", 4096, nullptr, 3, &g_connTask);
+diff --git a/libs/ui/FreeInkUI/include/FreeInkUICore.h b/libs/ui/FreeInkUI/include/FreeInkUICore.h
+index dcad622..75e8315 100644
+--- a/libs/ui/FreeInkUI/include/FreeInkUICore.h
++++ b/libs/ui/FreeInkUI/include/FreeInkUICore.h
+@@ -233,7 +233,7 @@ enum class ScreenEdge : uint8_t { Left, Right, Top, Bottom };
+ // (a thumb reaching in from the bezel lands further from the edge than a
+ // deliberate top/bottom pull).
+ inline constexpr float EDGE_SWIPE_SIDE_FRAC = 0.25f;
+-inline constexpr float EDGE_SWIPE_TOP_BOTTOM_FRAC = 0.14f;
++inline constexpr float EDGE_SWIPE_TOP_BOTTOM_FRAC = 0.22f;
+ 
+ // True when a swipe starts inside `edgeFrac` of `edge` and travels away from
+ // that edge with its own axis dominant (a strictly-diagonal pull does not

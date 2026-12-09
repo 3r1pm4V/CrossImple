@@ -486,7 +486,8 @@ bool Epub::openProtection() {
   return true;
 }
 
-bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
+bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss,
+                const std::function<void()>& beforeRebuild) {
   LOG_DBG("EBP", "Loading ePub: %s", filepath.c_str());
 
   if (!openProtection()) return false;
@@ -528,6 +529,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
       if (cacheLoadResult == CssParser::CacheLoadResult::LowMemory) {
         LOG_ERR("EBP", "Insufficient heap to load CSS cache; keeping it for a later retry");
       } else if (cacheLoadResult != CssParser::CacheLoadResult::Complete) {
+        if (beforeRebuild) beforeRebuild();
         LOG_DBG("EBP", "CSS cache missing, partial, or invalid; attempting to parse source stylesheets");
         if (cacheStatus == CssParser::CacheStatus::Invalid ||
             (cacheStatus == CssParser::CacheStatus::Complete &&
@@ -572,6 +574,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   if (!buildIfMissing) {
     return false;
   }
+  if (beforeRebuild) beforeRebuild();
 
   if (Txt::isTxtOrMd(filepath)) {
     return Txt::buildTxtCache(filepath, cachePath, bookMetadataCache);

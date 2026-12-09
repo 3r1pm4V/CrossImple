@@ -55,6 +55,16 @@ class KeyboardEntryActivity : public Activity {
   bool shifted = false;
   bool symbols = false;
   bool urlPanel = false;  // URL snippet panel replaces the letter layer
+  // Vietnamese Telex composition (Latin letter layers, text entry only).
+  // The toggle key is injected into the keyboard's bottom row.
+  bool telexMode = false;
+  // currentLayout() is const but has to hand out a bottom row carrying the
+  // Telex key: these back that view until the next call.
+  static constexpr int TELEX_ROW_SLOTS = 5;  // KeyboardLayoutBuffer::MAX_ROWS
+  static constexpr int TELEX_KEY_SLOTS = 8;  // widest builtin bottom row + the toggle
+  mutable freeink::ui::KeyboardRow telexRows[TELEX_ROW_SLOTS];
+  mutable freeink::ui::KeyboardKey telexKeys[TELEX_KEY_SLOTS];
+  mutable freeink::ui::KeyboardLayout telexLayout;
 
   // Key hit rects registered by the keyboard component during render(); loop()
   // routes touch snapshots against them. The 5-row EN layout registers 41 keys,
@@ -145,4 +155,6 @@ class KeyboardEntryActivity : public Activity {
 
   // App-specific key id: toggles the URL snippet panel (URL fields only).
   static constexpr int16_t URL_PANEL_KEY = -3;
+  // App-specific key id: toggles Telex composition on the letter layers.
+  static constexpr int16_t TELEX_KEY = -5;
 };

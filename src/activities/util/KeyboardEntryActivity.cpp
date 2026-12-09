@@ -143,6 +143,7 @@ void KeyboardEntryActivity::onEnter() {
   shifted = false;
   symbols = false;
   urlPanel = false;
+  telexMode = inputType == InputType::Text && keyboard_layouts::prefersTelex();
   cursorMode = false;
   togglePos = false;
   passwordVisible = false;
@@ -170,7 +171,40 @@ const fui::KeyboardLayout& KeyboardEntryActivity::currentLayout() const {
     if (urlPanel) return URL_SNIPPET_LAYOUT;
     return shifted ? URL_SHIFT_LAYOUT : URL_LAYOUT;
   }
-  return fui::builtinKeyboardLayout(layoutId, shifted, false, /*numberRow=*/true, showLangKey);
+  const fui::KeyboardLayout& base =
+      fui::builtinKeyboardLayout(layoutId, shifted, false, /*numberRow=*/true, showLangKey);
+  if (inputType != InputType::Text || !keyboard_layouts::supportsTelex(layoutId) || base.rowCount == 0 ||
+      base.rowCount > TELEX_ROW_SLOTS) {
+    return base;
+  }
+
+  // The SDK layer plus a Telex toggle in its bottom row. The space key gives
+  // up two width units so the row keeps its total width.
+  const uint8_t lastRow = static_cast<uint8_t>(base.rowCount - 1);
+  const fui::KeyboardRow& bottom = base.rows[lastRow];
+  int keyCount = 0;
+  bool inserted = false;
+  for (int i = 0; i < bottom.count && keyCount < TELEX_KEY_SLOTS; ++i) {
+    if (!inserted && i == 1) {
+      telexKeys[keyCount++] = fui::KeyboardKey{"TELEX", nullptr, fui::KeyKind::Normal,
+                                              telexMode ? fui::StateSelected : fui::StateNormal, TELEX_KEY, 2, true,
+                                              nullptr};
+      inserted = true;
+    }
+    fui::KeyboardKey key = bottom.keys[i];
+    if (key.kind == fui::KeyKind::Space && key.widthUnits > 3) key.widthUnits -= 2;
+    telexKeys[keyCount++] = key;
+  }
+  if (!inserted && keyCount < TELEX_KEY_SLOTS) {
+    telexKeys[keyCount++] = fui::KeyboardKey{"TELEX", nullptr, fui::KeyKind::Normal,
+                                            telexMode ? fui::StateSelected : fui::StateNormal, TELEX_KEY, 2, true,
+                                            nullptr};
+  }
+  for (int r = 0; r < base.rowCount; ++r) telexRows[r] = base.rows[r];
+  telexRows[lastRow] =
+      fui::KeyboardRow{telexKeys, static_cast<uint8_t>(keyCount), bottom.insetUnits, bottom.independentKeyWidth};
+  telexLayout = fui::KeyboardLayout{telexRows, base.rowCount};
+  return telexLayout;
 }
 
 const fui::KeyboardKey* KeyboardEntryActivity::selectedKey() const {
@@ -314,6 +348,11 @@ bool KeyboardEntryActivity::activateValue(const int16_t value, const bool longPr
       shifted = false;
       clampSelection();
       return true;
+    case TELEX_KEY:
+      delPressCount = 0;
+      hintVisible = false;
+      telexMode = !telexMode;
+      return true;
     case fui::QWERTY_KEY_ENTER:
       onComplete(text);
       return false;
@@ -338,7 +377,15 @@ bool KeyboardEntryActivity::activateValue(const int16_t value, const bool longPr
       const char* out = longPress ? fui::keyboardAltOutputFor(layer, value) : nullptr;
       if (!out) out = fui::keyboardOutputFor(layer, value);
       if (!out) return false;
-      insertUtf8(out);
+      // Telex composes a single Latin letter into the word before the cursor.
+      // Long-press (alternate character) and multi-character keys stay literal.
+      const bool telexLetter = telexMode && inputType == InputType::Text && !longPress && out[0] != '\0' &&
+                               out[1] == '\0' &&
+                               ((out[0] >= 'a' && out[0] <= 'z') || (out[0] >= 'A' && out[0] <= 'Z'));
+      if (!telexLetter ||
+          !keyboard_layouts::telex::applyLetter(text, cursorPos, out[0], out[0] >= 'A' && out[0] <= 'Z', maxLength)) {
+        insertUtf8(out);
+      }
       if (shifted && !symbols) {
         shifted = false;  // shift auto-releases after one character
         clampSelection();

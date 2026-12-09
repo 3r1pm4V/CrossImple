@@ -7,6 +7,10 @@
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "audio/MetalioAudioPlayer.h"
+#include "audio/MetalioTtsService.h"
+#endif
 #include "components/UITheme.h"
 
 namespace fui = freeink::ui;
@@ -22,6 +26,10 @@ void UsbDriveActivity::onEnter() {
 
   // Show the safety instructions before giving the raw SD card to the USB host.
   requestUpdateAndWait();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  MetalioTtsService::instance().stop();
+  MetalioAudioPlayer::instance().stop();
+#endif
   if (!Storage.beginUsbDrive()) {
     LOG_ERR("USB", "Unable to start USB Drive");
     preparing = false;

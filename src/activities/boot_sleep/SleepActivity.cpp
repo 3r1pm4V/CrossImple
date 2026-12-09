@@ -26,8 +26,10 @@
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "RecentBooksStore.h"
 #include "activities/reader/ReaderUtils.h"
 #include "components/UITheme.h"
+#include "components/themes/dpreader/DpReaderTheme.h"
 #include "fontIds.h"
 #include "images/Logo120.h"
 #include "images/MoonIcon.h"
@@ -879,9 +881,32 @@ void SleepActivity::renderDefaultSleepScreen() const {
   const auto pageHeight = renderer.getScreenHeight();
 
   renderer.clearScreen();
-  renderer.drawImage(Logo120, (pageWidth - 120) / 2, (pageHeight - 120) / 2, 120, 120);
-  renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPOINT), true, EpdFontFamily::BOLD);
-  renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));
+  const bool useDpReaderSleep = SETTINGS.uiTheme == CrossPointSettings::UI_THEME::DPREADER_HOME ||
+                                SETTINGS.uiTheme == CrossPointSettings::UI_THEME::DESKTOP ||
+                                SETTINGS.uiTheme == CrossPointSettings::UI_THEME::DASHBOARD ||
+                                SETTINGS.uiTheme == CrossPointSettings::UI_THEME::NOEL_DESKTOP;
+  if (useDpReaderSleep) {
+    const auto c = DpReaderTheme::canvasFor(renderer);
+    const Rect card{c.x(64), c.y(360), c.w(556), c.h(460)};
+    DpReaderTheme::drawCard(renderer, card, std::max(8, c.w(20)), Color::White);
+    const int cx = card.x + card.width / 2;
+    const int ringY = card.y + c.h(124);
+    DpReaderTheme::drawRing(renderer, cx, ringY, c.w(54), std::max(3, c.w(6)), 100);
+    renderer.drawImage(MoonIcon, cx - MOONICON_WIDTH / 2, ringY - MOONICON_HEIGHT / 2, MOONICON_WIDTH,
+                       MOONICON_HEIGHT);
+    renderer.drawCenteredText(UI_12_FONT_ID, card.y + c.h(216), tr(STR_CROSSPOINT), true, EpdFontFamily::BOLD);
+    renderer.drawCenteredText(UI_10_FONT_ID, card.y + c.h(264), tr(STR_SLEEPING));
+
+    const auto& recent = RECENT_BOOKS.getBooks();
+    if (!recent.empty() && !recent.front().title.empty()) {
+      const auto truncated = renderer.truncatedText(SMALL_FONT_ID, recent.front().title.c_str(), card.width - c.w(64));
+      renderer.drawCenteredText(SMALL_FONT_ID, card.y + c.h(340), truncated.c_str());
+    }
+  } else {
+    renderer.drawImage(Logo120, (pageWidth - 120) / 2, (pageHeight - 120) / 2, 120, 120);
+    renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPOINT), true, EpdFontFamily::BOLD);
+    renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));
+  }
 
   // Make sleep screen dark unless light is selected in settings
   if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::LIGHT) {

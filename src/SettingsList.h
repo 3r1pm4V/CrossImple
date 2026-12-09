@@ -280,10 +280,14 @@ inline SettingInfo buildDoublePowerButtonSetting() {
 }
 
 inline std::vector<StrId> homeThemeValues() {
-  static constexpr StrId VALUES[] = {StrId::STR_THEME_CLASSIC, StrId::STR_THEME_LYRA, StrId::STR_THEME_LYRA_EXTENDED,
-                                     StrId::STR_THEME_ROUNDEDRAFF, StrId::STR_THEME_COVER_GRID};
-  const size_t count = UITheme::supportsCoverGrid() ? std::size(VALUES) : std::size(VALUES) - 1;
-  return {VALUES, VALUES + count};
+  // Index equals the persisted UI_THEME value, so every entry stays in place
+  // even when a theme is unavailable on the board (UITheme falls back).
+  static constexpr StrId VALUES[] = {StrId::STR_THEME_CLASSIC,       StrId::STR_THEME_LYRA,
+                                     StrId::STR_THEME_LYRA_EXTENDED, StrId::STR_THEME_ROUNDEDRAFF,
+                                     StrId::STR_THEME_COVER_GRID,    StrId::STR_THEME_DPREADER,
+                                     StrId::STR_THEME_DESKTOP,       StrId::STR_THEME_DASHBOARD,
+                                     StrId::STR_THEME_NOEL_DESKTOP};
+  return {VALUES, VALUES + std::size(VALUES)};
 }
 
 using SettingVisitor = void (*)(void* context, SettingInfo& info);

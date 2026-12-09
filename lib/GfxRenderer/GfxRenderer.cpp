@@ -1586,6 +1586,64 @@ void GfxRenderer::drawPixelDither<Color::DarkGray>(const int x, const int y) con
 #endif
 }
 
+void GfxRenderer::drawGray2bppImage(int x, int y, int dstW, int dstH, const uint8_t* data, int srcW, int srcH,
+                                    int rowBytes) const {
+  if (!data || dstW <= 0 || dstH <= 0 || srcW <= 0 || srcH <= 0 || rowBytes <= 0) return;
+  if (uiScaleActive_) {
+    const PhysicalScope off(*this);
+    spRect(x, y, dstW, dstH);
+    drawGray2bppImage(x, y, dstW, dstH, data, srcW, srcH, rowBytes);
+    return;
+  }
+
+#if CROSSPOINT_GRAY_UI
+  const bool useGray = grayFrameActive_;
+  const bool preInvert = display.isInverted();
+  static constexpr uint8_t kInk[4] = {0, 5, 10, 15};
+#endif
+
+  const int firstX = std::max(0, -x);
+  const int endX = std::min(dstW, getScreenWidth() - x);
+  const int firstY = std::max(0, -y);
+  const int endY = std::min(dstH, getScreenHeight() - y);
+  if (firstX >= endX || firstY >= endY) return;
+
+  // Advance the nearest-neighbor sample exactly without dividing per pixel.
+  const int64_t startSampleX = static_cast<int64_t>(firstX) * srcW;
+  const int initialSrcX = static_cast<int>(startSampleX / dstW);
+  const int initialRemainder = static_cast<int>(startSampleX % dstW);
+  const int srcXStep = srcW / dstW;
+  const int remainderStep = srcW % dstW;
+  for (int dy = firstY; dy < endY; ++dy) {
+    const int py = y + dy;
+    const int sy = (dy * srcH) / dstH;
+    const uint8_t* row = data + sy * rowBytes;
+    int sx = initialSrcX;
+    int remainder = initialRemainder;
+    for (int dx = firstX; dx < endX; ++dx) {
+      const int px = x + dx;
+      const uint8_t level = (row[sx >> 2] >> (6 - ((sx & 3) * 2))) & 0x03;
+      sx += srcXStep;
+      remainder += remainderStep;
+      if (remainder >= dstW) {
+        ++sx;
+        remainder -= dstW;
+      }
+#if CROSSPOINT_GRAY_UI
+      if (useGray) {
+        drawPixel(px, py, level == 3);
+        const int ink = preInvert ? kInk[3 - level] : kInk[level];
+        grayBlend(px, py, ink, 256);
+        continue;
+      }
+#endif
+      const bool black =
+          (level == 3) || (level == 2 && ((dx + dy) & 1) == 0) || (level == 1 && (dx & 1) == 0 && (dy & 1) == 0);
+      if (black) drawPixel(px, py, true);
+    }
+  }
+}
+
 void GfxRenderer::fillRectDither(int x, int y, int width, int height, Color color, const DitherMode mode) const {
   if (uiScaleActive_) {
     const PhysicalScope off(*this);

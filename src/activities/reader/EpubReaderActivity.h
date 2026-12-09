@@ -142,6 +142,17 @@ class EpubReaderActivity final : public ReaderActivity {
   int lastSavedSpineIndex = -1;
   int lastSavedPage = -1;
   int lastSavedPageCount = -1;
+  struct PendingProgress {
+    int spine;
+    int page;
+    int pageCount;
+    std::optional<uint32_t> offset;
+    unsigned long changedAt;
+    unsigned long queuedAt;
+  };
+  std::optional<PendingProgress> pendingProgress;
+  static constexpr unsigned long PROGRESS_IDLE_MS = 750;
+  static constexpr unsigned long PROGRESS_MAX_DELAY_MS = 5000;
   // Chapter title shown in the status bar, cached per spine item.
   mutable int statusTitleSpine = -1;
   mutable std::string statusTitle;
@@ -178,12 +189,15 @@ class EpubReaderActivity final : public ReaderActivity {
   static constexpr int BUILD_POPUP_PAGE_THRESHOLD = 20;
   static constexpr size_t BUILD_POPUP_BYTE_THRESHOLD = 96 * 1024;
   static constexpr unsigned long BUILD_POPUP_DEADLINE_MS = 1000;
+  bool openingIndexingShown = false;
   bool buildPopupPending = false;
   void showBuildPopup(GfxRenderer& renderer, int& pagesUntilFullRefresh);
   bool applyDeferredReposition();
   void clearDeferredReposition();
   void rememberCurrentContentOffset();
   bool saveProgress(int spineIndex, int currentPage, int pageCount);
+  bool persistProgress(const PendingProgress& progress);
+  void flushPendingProgress();
   void jumpToPercent(int percent);
   void onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action);
   int currentTocIndex() const;
@@ -217,7 +231,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void paintOverlayPopup();
   // Persist the reader text settings, (re)load the selected SD font, and
   // re-paginate the current chapter so changes apply without re-opening the book.
-  void applyReaderTextSettings();
+  void applyReaderTextSettings(bool saveSettings);
   // More panel rows.
   void buildMoreActions();
   std::string moreRowName(int row) const;
@@ -281,6 +295,7 @@ class EpubReaderActivity final : public ReaderActivity {
       : ReaderActivity("EpubReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh) {}
   ~EpubReaderActivity() override;
 
+  void onExit() override;
   void loop() override;
   void prepareForSleep() override;
   void render(RenderLock&& lock) override;

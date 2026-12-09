@@ -19,6 +19,10 @@
 #include <SPI.h>
 #include <TrustedTime.h>
 #include <VectorFontSupport.h>
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && CROSSPOINT_VECTOR_FONTS
+#include <TtfEpdFont.h>
+#include <builtinFonts/bitter_ttf.h>
+#endif
 #include <WiFi.h>
 #include <XteinkDetect.h>
 #ifdef CROSSPOINT_PACKED_BUILTIN_FONTS
@@ -52,6 +56,12 @@
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <MetalioAudio.h>
+
+#include "audio/MetalioAudioPlayer.h"
+#include "audio/MetalioTtsService.h"
+#endif
 #include "components/UITheme.h"
 #include "components/icons/hiResIcons.h"
 #include "fontIds.h"
@@ -83,6 +93,14 @@ FontCacheManager fontCacheManager(renderer.getFontMap(), renderer.getSdCardFonts
 static unsigned long allowSleepAt = 0;
 
 // Fonts
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && CROSSPOINT_VECTOR_FONTS
+TtfEpdFont bitter14Ttf;
+#ifndef OMIT_FONTS
+TtfEpdFont bitter12Ttf;
+TtfEpdFont bitter16Ttf;
+TtfEpdFont bitter18Ttf;
+#endif  // OMIT_FONTS
+#else
 EpdFont notosans14RegularFont(&notosans_14_regular);
 EpdFont notosans14BoldFont(&notosans_14_bold);
 EpdFont notosans14ItalicFont(&notosans_14_italic);
@@ -110,6 +128,7 @@ EpdFontFamily notosans18FontFamily(18, &notosans18RegularFont, &notosans18BoldFo
                                    &notosans18BoldItalicFont);
 
 #endif  // OMIT_FONTS
+#endif  // FREEINK_DEVICE_METALIO_EINK4_PLUS && CROSSPOINT_VECTOR_FONTS
 
 // Boards with a UI scale draw the UI faces from 2-bit data. A 1.5x board has
 // the faces at their drawn sizes (12, 15 and 18 pt); another scale gets the
@@ -179,8 +198,8 @@ static unsigned long lastInputTime = 0;
 // The EEGO A4 does this on every screen, as its stock firmware does: its panel
 // fuzzes and shows earlier screens when left powered. Its driver times the
 // power-off itself, 500 ms after the last refresh, whatever the input does.
-static void idleDisplayWhileAwake() {
-  if (!BoardConfig::isEegoA4() && (!activityManager.preventAutoSleep() || millis() - lastInputTime < 30000)) return;
+static void idleDisplayWhileAwake(const unsigned long now) {
+  if (!BoardConfig::isEegoA4() && (!activityManager.preventAutoSleep() || now - lastInputTime < 30000)) return;
   RenderLock lock(RenderLock::Mode::Try);
   if (lock.ownsLock()) display.controllerIdle();
 }
@@ -596,6 +615,15 @@ static bool holdSleepWhileUsbPowered() {
 
 // Enter deep sleep mode
 void enterDeepSleep(bool fromTimeout = false) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const bool ttsStopped = MetalioTtsService::instance().stop();
+  const bool audioStopped = MetalioAudioPlayer::instance().stop();
+  if (!ttsStopped || !audioStopped) {
+    LOG_ERR("SLP", "Audio shutdown incomplete; deferring sleep");
+    allowSleepAt = millis() + 2000;
+    return;
+  }
+#endif
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
   APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
 
@@ -626,11 +654,13 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   activityManager.goToSleep(fromTimeout);
 
-  if (isQuickResumeSleep) {
-    saveSleepFrameBuffer();
-  } else if (Storage.exists(SLEEP_FRAME_FILE)) {
-    // A stale Quick Resume frame must not replace the selected sleep screen during wake.
-    Storage.remove(SLEEP_FRAME_FILE);
+  if (!BoardConfig::isMetalioEInk4Plus()) {
+    if (isQuickResumeSleep) {
+      saveSleepFrameBuffer();
+    } else if (Storage.exists(SLEEP_FRAME_FILE)) {
+      // A stale Quick Resume frame must not replace the selected sleep screen during wake.
+      Storage.remove(SLEEP_FRAME_FILE);
+    }
   }
 
   syncBookOnSleep(bluetoothStopped);
@@ -681,12 +711,36 @@ void setupDisplayAndFonts(bool seamless = false) {
   }
   fontCacheManager.setFontDecompressor(&fontDecompressor);
   renderer.setFontCacheManager(&fontCacheManager);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && CROSSPOINT_VECTOR_FONTS
+  bitter14Ttf.addResidentSource(TtfEpdFont::Regular, bitter_regular_ttf, sizeof(bitter_regular_ttf));
+  bitter14Ttf.addResidentSource(TtfEpdFont::Bold, bitter_bold_ttf, sizeof(bitter_bold_ttf));
+  if (bitter14Ttf.load(14, /*twoBit=*/true)) {
+    bitter14Ttf.build(" ");
+    renderer.insertFont(NOTOSANS_14_FONT_ID, bitter14Ttf.family());
+    renderer.registerTtfFont(NOTOSANS_14_FONT_ID, &bitter14Ttf);
+#ifndef OMIT_FONTS
+    auto registerBitterVariant = [&](TtfEpdFont& variant, int fontId, uint16_t pt) {
+      if (variant.loadVariantOf(bitter14Ttf, pt, /*twoBit=*/true)) {
+        variant.build(" ");
+        renderer.insertFont(fontId, variant.family());
+        renderer.registerTtfFont(fontId, &variant);
+      }
+    };
+    registerBitterVariant(bitter12Ttf, NOTOSANS_12_FONT_ID, 12);
+    registerBitterVariant(bitter16Ttf, NOTOSANS_16_FONT_ID, 16);
+    registerBitterVariant(bitter18Ttf, NOTOSANS_18_FONT_ID, 18);
+#endif  // OMIT_FONTS
+  } else {
+    LOG_ERR("MAIN", "Failed to load built-in Bitter TTF");
+  }
+#else
   renderer.insertFont(NOTOSANS_14_FONT_ID, notosans14FontFamily);
 #ifndef OMIT_FONTS
   renderer.insertFont(NOTOSANS_12_FONT_ID, notosans12FontFamily);
   renderer.insertFont(NOTOSANS_16_FONT_ID, notosans16FontFamily);
   renderer.insertFont(NOTOSANS_18_FONT_ID, notosans18FontFamily);
 #endif  // OMIT_FONTS
+#endif  // FREEINK_DEVICE_METALIO_EINK4_PLUS && CROSSPOINT_VECTOR_FONTS
 #if CROSSPOINT_HIRES_UI_ICONS
   renderer.setHiResIcons(kHiResIcons, sizeof(kHiResIcons) / sizeof(kHiResIcons[0]));
 #endif
@@ -839,6 +893,7 @@ void setup() {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }
   SETTINGS.loadFromFile();
+  sdFontSystem.applyFontWeight(SETTINGS.fontWeight);
   // Push the saved timezone's POSIX rule into the clock (migrating the legacy
   // UTC-offset setting on first boot after the update).
   timezones::applyToClock();
@@ -957,6 +1012,9 @@ void setup() {
       // us in a splashless-with-no-frame loop on the next boot.
       APP_STATE.showBootScreen = true;
       APP_STATE.saveToFile();
+      // EPDiy establishes a fresh panel baseline on its first paint. Reading
+      // the old framebuffer does not seed the driver's grayscale state.
+      if (BoardConfig::isMetalioEInk4Plus()) break;
       if (Storage.exists(SLEEP_FRAME_FILE) && loadSleepFrameBuffer()) {
         if (gpio.deviceIsX3()) {
           // begin() clears the X3 controller RAM, so restore the saved frame as
@@ -1053,6 +1111,7 @@ void loop() {
   scene.pageShown = homeShown || remoteContext;
   scene.storageBusy = activityManager.requiresExclusiveStorageLoop();
   scene.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
+  scene.touchActive = gpio.isTouchPressed() || gpio.wasTouchActivity();
   const bool remoteActed = bleturner::tick(scene);
 
   if (activityManager.requiresExclusiveStorageLoop()) {
@@ -1060,9 +1119,9 @@ void loop() {
     // sleep, shortcuts, or normal navigation while its filesystem is detached.
     activityManager.loop();
     if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() || remoteActed) {
-      lastInputTime = millis();
+      lastInputTime = loopStartTime;
     }
-    idleDisplayWhileAwake();
+    idleDisplayWhileAwake(loopStartTime);
     if (activityManager.preventAutoSleep()) {
       powerManager.setPowerSaving(false);
       delay(10);
@@ -1077,7 +1136,16 @@ void loop() {
 
   // After the exclusive-storage return: it saves settings to the SD card.
   handleSlideSwitch();
-  halTiltSensor.update(SETTINGS.tiltPageTurn, SETTINGS.orientation, activityManager.isReaderActivity());
+  static unsigned long lastTiltUpdate = 0;
+  if (loopStartTime - lastTiltUpdate >= 50) {
+    lastTiltUpdate = loopStartTime;
+    halTiltSensor.update(SETTINGS.tiltPageTurn, SETTINGS.orientation, activityManager.isReaderActivity());
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (freeink::metalio::btAudioMode() == freeink::metalio::BtAudioMode::HeadsetTx) {
+      freeink::metalio::pollBtUart();
+    }
+#endif
+  }
 
   // Under the render lock, so a step never overlaps the themes' gauge reads.
   static bool gaugeCapacityPending = true;
@@ -1086,10 +1154,15 @@ void loop() {
     if (lock.ownsLock()) gaugeCapacityPending = BatteryMonitor::loadDesignCapacity();
   }
 
-  renderer.setFadingFix(SETTINGS.fadingFix && CrossPointSettings::fadingFixSupported());
+  const bool fadingFix = SETTINGS.fadingFix && CrossPointSettings::fadingFixSupported();
+  static bool appliedFadingFix = !fadingFix;
+  if (fadingFix != appliedFadingFix) {
+    renderer.setFadingFix(fadingFix);
+    appliedFadingFix = fadingFix;
+  }
 
   // The ROM console does not depend on Arduino USB CDC's connection state.
-  if ((Serial || FREEINK_LOG_TRANSPORT == FREEINK_LOG_TRANSPORT_ROM_PRINTF) && millis() - lastMemPrint >= 10000) {
+  if ((Serial || FREEINK_LOG_TRANSPORT == FREEINK_LOG_TRANSPORT_ROM_PRINTF) && loopStartTime - lastMemPrint >= 10000) {
     const auto heap = HalMemory::getInternalHeap();
     LOG_INF("MEM", "Free: %zu bytes, Total: %zu bytes, Min Free: %zu bytes, MaxAlloc: %zu bytes", heap.freeBytes,
             heap.totalBytes, heap.minFreeBytes, heap.largestBlockBytes);
@@ -1098,7 +1171,7 @@ void loop() {
     LOG_INF("MEM", "PSRAM: Free: %zu bytes, Total: %zu bytes, Min Free: %zu bytes, MaxAlloc: %zu bytes",
             psram.freeBytes, psram.totalBytes, psram.minFreeBytes, psram.largestBlockBytes);
 #endif
-    lastMemPrint = millis();
+    lastMemPrint = loopStartTime;
   }
 
   // Handle incoming serial commands,
@@ -1177,14 +1250,14 @@ void loop() {
   }
 
   // Check for any user activity (button press or release) or active background work
-  static unsigned long lastActivityTime = millis();
+  static unsigned long lastActivityTime = loopStartTime;
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
                          halTiltSensor.hadActivity() || remoteActed ||
                          mappedInputManager.hasRemoteClick();
-  if (userInput) lastInputTime = millis();
-  idleDisplayWhileAwake();
+  if (userInput) lastInputTime = loopStartTime;
+  idleDisplayWhileAwake(loopStartTime);
   if (userInput || activityManager.preventAutoSleep()) {
-    lastActivityTime = millis();         // Reset inactivity timer
+    lastActivityTime = loopStartTime;         // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
 
@@ -1220,6 +1293,13 @@ void loop() {
     if (!mappedInputManager.powerSleepRequested()) return;
   }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (mappedInputManager.homeButtonAction() == HomeButtonAction::LightSleep) {
+    enterDeepSleep();
+    return;
+  }
+#endif
+
   if (loopStartTime < allowSleepAt && BoardConfig::isPaperMono()) {
     // The PMIC wake click can arrive after setup. Drop it before it can outlast the sleep guard.
     mappedInputManager.resetPowerButtonInput();
@@ -1235,10 +1315,11 @@ void loop() {
 #endif
   // CROSSPOINT_NO_AUTO_SLEEP=1 keeps the device awake on a test bench; the power key still sleeps it.
   const unsigned long sleepTimeoutMs = CROSSPOINT_NO_AUTO_SLEEP ? 0 : SETTINGS.getSleepTimeoutMs();
-  if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
+  if (sleepTimeoutMs > 0 && loopStartTime - lastActivityTime >= sleepTimeoutMs) {
     LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
     enterDeepSleep(true);
-    // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
+    // If sleep was deferred, wait for the next idle timeout before retrying.
+    lastActivityTime = millis();
     return;
   }
 
@@ -1249,14 +1330,13 @@ void loop() {
                                    SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP &&
                                    gpio.getPowerButtonHeldTime() <= PowerButtonClickInput::MAX_CLICK_HOLD_MS;
 
-  if (!awaitingClickWindow && millis() >= allowSleepAt && mappedInputManager.powerSleepRequested()) {
+  if (!awaitingClickWindow && loopStartTime >= allowSleepAt && mappedInputManager.powerSleepRequested()) {
     // If the screenshot combination is potentially being pressed, don't sleep
     if (gpio.isPressed(HalGPIO::BTN_DOWN)) {
       return;
     }
     LOG_DBG("MAIN", "Power button held %lums, sleeping", gpio.getPowerButtonHeldTime());
     enterDeepSleep();
-    // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
     return;
   }
 
@@ -1330,9 +1410,9 @@ void loop() {
   // Otherwise, use longer delay to save power
   if (skipLoopDelay) {
     powerManager.setPowerSaving(false);  // Make sure we're at full performance when skipLoopDelay is requested
-    yield();                             // Give FreeRTOS a chance to run tasks, but return immediately
+    delay(1);                            // Yield 1 ms to FreeRTOS idle task instead of 100% CPU busy-spin
   } else {
-    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !pageturner::holdsCpu.load()) {
+    if (loopStartTime - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !pageturner::holdsCpu.load()) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
       // Sleep in short slices and wake the poll as soon as a button contact closes.

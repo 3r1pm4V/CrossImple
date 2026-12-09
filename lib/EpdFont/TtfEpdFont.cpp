@@ -10,12 +10,15 @@
 #include <esp_heap_caps.h>
 
 #include <algorithm>
+#include <atomic>
 #include <iterator>
 
 #include "Fnv1a.h"
 #include "ShapingTokens.h"
 
 namespace {
+
+std::atomic<uint8_t> s_renderWeight{5};
 
 // Cache growth policy: PsramAlloc ABORTS when fiFontMalloc fails, and vector
 // doubling transiently needs old+new blocks, so every cache expansion must be
@@ -277,7 +280,7 @@ void TtfEpdFont::initFace(Face& f) {
     // strokes over the threshold.
     freeink::font::FtFont::RenderOptions ro;
     ro.hinting = freeink::font::FtFont::HintingMode::Auto;
-    ro.stemDarkening = true;
+    ro.stemDarkening = (s_renderWeight.load(std::memory_order_relaxed) >= 5);
     if (!f.ft->setRenderOptions(ro)) {
       LOG_ERR("TTF", "Auto hinting unavailable (FREEINK_FONT_ENABLE_AUTOHINT not compiled)");
     }
@@ -568,15 +571,12 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
     if (bmpVec.size() < bmpUsed + bytes) bmpVec.resize(bmpUsed + bytes, 0);
     uint8_t* dst = bmpVec.data() + bmpUsed;
     for (size_t i = 0; i < bytes; ++i) dst[i] = 0;
+    const int wIdx = std::min<int>(10, s_renderWeight.load(std::memory_order_relaxed));
+    const int bias = (wIdx - 5) * 10;
     for (uint32_t i = 0; i < px; ++i) {
-      const uint8_t a = g->pixels[i];
+      const int raw = static_cast<int>(g->pixels[i]);
+      const int a = raw == 0 ? 0 : std::clamp(raw + bias, 0, 255);
       if (f.twoBit) {
-        // Same 25/50/75% level thresholds as the .cpfont converter
-        // (fontconvert_sdcard.py's 4-bit >=4/8/12 downsample), so a TTF face
-        // prints at the same stroke weight as its .cpfont rendition. The BW
-        // page-turn pass inks ANY nonzero level, so the 25% start is what
-        // gives CJK strokes their full weight; starting at 50% rendered
-        // visibly thinner than cpfont.
         const uint8_t v = a < 64 ? 0 : a < 128 ? 1 : a < 192 ? 2 : 3;
         dst[i >> 2] |= static_cast<uint8_t>(v << ((3 - (i & 3)) * 2));
       } else if (a >= 128) {
@@ -609,6 +609,12 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
   f.slot.insert(f.slot.begin() + pos, newIdx);
   return &f.glyphs[newIdx];
 }
+
+void TtfEpdFont::setRenderWeight(const uint8_t weight) {
+  s_renderWeight.store(weight <= 10 ? weight : 5, std::memory_order_relaxed);
+}
+
+uint8_t TtfEpdFont::renderWeight() { return s_renderWeight.load(std::memory_order_relaxed); }
 
 int8_t TtfEpdFont::faultKern(Face& f, const uint32_t leftCp, const uint32_t rightCp) {
   if (leftCp == 0 || rightCp == 0) return 0;

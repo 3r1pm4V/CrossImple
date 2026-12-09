@@ -63,4 +63,20 @@ freeink::ui::KeyboardLayoutId next(const freeink::ui::KeyboardLayoutId current) 
   return current;
 }
 
+bool supportsTelex(const freeink::ui::KeyboardLayoutId id) {
+  // Telex composes Latin letters into Vietnamese forms; the Cyrillic, Hebrew
+  // and Arabic tables have no such forms (and 'w' would become ư).
+  switch (id) {
+    case freeink::ui::KeyboardLayoutId::QwertyEn:
+    case freeink::ui::KeyboardLayoutId::AzertyFr:
+    case freeink::ui::KeyboardLayoutId::QwertzDe:
+    case freeink::ui::KeyboardLayoutId::SpanishEs:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool prefersTelex() { return I18N.getLanguage() == Language::VI; }
+
 }  // namespace keyboard_layouts

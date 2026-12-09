@@ -113,6 +113,9 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
         case CrossPointSettings::PWR_FRONTLIGHT:
           homeAction = HomeButtonAction::ToggleFrontlight;
           break;
+        case CrossPointSettings::PWR_LIGHT_SLEEP:
+          homeAction = HomeButtonAction::LightSleep;
+          break;
       }
     }
   } else {
@@ -122,6 +125,14 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
   // shortcut (see SHORT_PWRBTN).
   if (!classifyPower && homeAction == HomeButtonAction::Ignore && wasShortPowerReleased()) {
     switch (SETTINGS.shortPwrBtn) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      case CrossPointSettings::SLEEP:
+        powerSleepFrame = true;
+        break;
+      case CrossPointSettings::PWR_LIGHT_SLEEP:
+        homeAction = HomeButtonAction::LightSleep;
+        break;
+#endif
       case CrossPointSettings::PWR_BOOKMARK:
         homeAction = HomeButtonAction::Bookmark;
         break;

@@ -5,6 +5,8 @@
 #include <PowerManager.h>
 #include <WiFi.h>
 #include <esp_sleep.h>
+#include <esp_system.h>
+#include <esp_timer.h>
 #include <soc/soc_caps.h>
 
 #include <cassert>
@@ -15,7 +17,7 @@
 #include <HalFrontlight.h>
 #endif
 
-#if FREEINK_DEVICE_PICCO
+#if FREEINK_DEVICE_PICCO || FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include <driver/gpio.h>
 #endif
 
@@ -88,16 +90,33 @@ void HalPowerManager::setPowerSaving(bool enabled) {
 
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 void HalPowerManager::sleepOnExpanderKey() const {
-  // A sleep with no valid wake source could only end with a reset.
-  if (esp_sleep_is_valid_wakeup_gpio(freeink::metalioplus::EXPANDER_INT_GPIO) &&
-      freeink::metalioplus::prepareKeyWake()) {
-    // armWakeOnPins keeps the RTC domain's pull-up on GPIO2 through the sleep
-    // (the board also has an external one).
-    freeink::PowerManager::armWakeOnPins(1ULL << freeink::metalioplus::EXPANDER_INT_GPIO, true);
-    freeink::PowerManager::deepSleep();
+  // Power-off did not cut power. Keep PIN_RADIO_POWER (P1.4) high through
+  // deep sleep to avoid brownout resets (per dpReader / metalio-4plus-firmware),
+  // while dropping screen, touch, motor, and amp rails.
+  using namespace freeink::metalioplus;
+  constexpr uint16_t rails = (1u << PIN_SCREEN_POWER) | (1u << PIN_TOUCH_RESET) | (1u << PIN_MOTOR) |
+                             (1u << PIN_AMP_ENABLE) | (1u << PIN_TPS_VCOM_CTRL) | (1u << PIN_TPS_PWRUP) |
+                             (1u << PIN_TPS_WAKEUP);
+  const bool validWakePin = esp_sleep_is_valid_wakeup_gpio(EXPANDER_INT_GPIO);
+  if (!setCpuFrequencyMhz(LOW_POWER_FREQ)) LOG_ERR("PWR", "Could not lower CPU frequency during shutdown");
+  bool keyHeld = true;
+  bool sawRelease = false;
+  bool loggedRetry = false;
+  for (;;) {
+    const bool railsOff = ensureBooted() && setOutputs(rails, 0);
+    const bool keyReady = prepareKeyWake(keyHeld);
+    if (sawRelease && keyHeld) esp_restart();
+    sawRelease = sawRelease || !keyHeld;
+    if (railsOff && keyReady && validWakePin &&
+        freeink::PowerManager::armWakeOnPins(1ULL << EXPANDER_INT_GPIO, true)) {
+      freeink::PowerManager::deepSleep();
+    }
+    if (!loggedRetry) {
+      LOG_ERR("PWR", "Deferred expander wake sleep (rails=%d key=%d wake pin=%d)", railsOff, keyReady, validWakePin);
+      loggedRetry = true;
+    }
+    delay(500);
   }
-  setCpuFrequencyMhz(LOW_POWER_FREQ);
-  freeink::metalioplus::waitForPowerKeyThenRestart();
 }
 #endif
 
@@ -194,6 +213,78 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton)
   // immediately wake the device again), then arms the wake source and sleeps.
   freeink::PowerManager::deepSleepUntilPowerButton();
 }
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+bool HalPowerManager::enterLightSleep(HalGPIO& gpio, uint64_t sleepUs, bool& wokeByTimer, bool powerKeyOnly) {
+  wokeByTimer = false;
+  if (sleepUs < 50000ULL) return false;
+
+  gpio.pauseTouchForLightSleep();
+
+  bool keyHeld = false;
+  if (!freeink::metalioplus::prepareKeyWake(keyHeld)) {
+    gpio.resumeTouchAfterLightSleep();
+    return false;
+  }
+
+  const int touchIrq = powerKeyOnly ? -1 : BoardConfig::ACTIVE.touch.irq;
+  if (touchIrq >= 0 && digitalRead(touchIrq) == LOW) {
+    gpio.resumeTouchAfterLightSleep();
+    return false;
+  }
+
+  setPowerSaving(true);
+
+  if (touchIrq >= 0) detachInterrupt(digitalPinToInterrupt(touchIrq));
+  esp_err_t err = touchIrq >= 0
+                      ? gpio_wakeup_enable(static_cast<gpio_num_t>(touchIrq), GPIO_INTR_LOW_LEVEL)
+                      : ESP_OK;
+  if (err == ESP_OK) err = gpio_wakeup_enable(freeink::metalioplus::EXPANDER_INT_GPIO, GPIO_INTR_LOW_LEVEL);
+  if (err == ESP_OK) err = esp_sleep_enable_gpio_wakeup();
+  const int64_t deadline = esp_timer_get_time() + static_cast<int64_t>(sleepUs);
+  while (err == ESP_OK) {
+    const int64_t remaining = deadline - esp_timer_get_time();
+    if (remaining <= 0) {
+      wokeByTimer = true;
+      break;
+    }
+    err = esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(remaining));
+    if (err != ESP_OK) break;
+    err = esp_light_sleep_start();
+    if (err != ESP_OK) break;
+    wokeByTimer = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
+    if (!powerKeyOnly) break;
+
+    // The expander interrupt is shared. Volume and motion must not restart
+    // the five-minute window or bring the reader back.
+    const bool ready = freeink::metalioplus::prepareKeyWake(keyHeld);
+    if (keyHeld) {
+      wokeByTimer = false;
+      break;
+    }
+    if (wokeByTimer) break;
+    if (!ready) err = ESP_ERR_INVALID_STATE;
+  }
+
+  gpio_wakeup_disable(freeink::metalioplus::EXPANDER_INT_GPIO);
+  gpio_set_intr_type(freeink::metalioplus::EXPANDER_INT_GPIO, GPIO_INTR_DISABLE);
+  if (touchIrq >= 0) {
+    gpio_wakeup_disable(static_cast<gpio_num_t>(touchIrq));
+    gpio_set_intr_type(static_cast<gpio_num_t>(touchIrq), GPIO_INTR_DISABLE);
+  }
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+
+  // Acknowledge any expander key transition that woke us.
+  freeink::metalioplus::prepareKeyWake(keyHeld);
+  gpio.resumeTouchAfterLightSleep();
+
+  if (err != ESP_OK) {
+    LOG_ERR("PWR", "Light sleep setup or entry failed: %d", static_cast<int>(err));
+    return false;
+  }
+  return true;
+}
+#endif
 
 #if FREEINK_DEVICE_PICCO
 // ponytail: 30 s poll; the SGM41562 status is I2C-only, so USB unplug and

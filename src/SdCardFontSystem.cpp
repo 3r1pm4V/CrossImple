@@ -479,6 +479,24 @@ void SdCardFontSystem::releaseForStorage(GfxRenderer& renderer) {
   applyUiFont(renderer, "");
 }
 
+void SdCardFontSystem::applyFontWeight(const uint8_t weight) {
+#if CROSSPOINT_VECTOR_FONTS
+  TtfEpdFont::setRenderWeight(weight);
+  if (ttf_) ttf_->clearCache();
+  for (auto& f : ttfUi_) {
+    if (f) f->clearCache();
+  }
+  for (auto& v : ttfVariants_) {
+    if (v.font) v.font->clearCache();
+  }
+  for (auto& f : uiTtf_) {
+    if (f) f->clearCache();
+  }
+#else
+  (void)weight;
+#endif
+}
+
 void SdCardFontSystem::unloadCpfonts(GfxRenderer& renderer) {
   renderer.clearFallbackFonts();
   std::fill(std::begin(cpfontUiIds_), std::end(cpfontUiIds_), 0);

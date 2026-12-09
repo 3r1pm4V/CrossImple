@@ -89,6 +89,10 @@ class TtfEpdFont {
   // rasterizations. Full release still happens via releaseResidentCaches().
   void clearCache();
 
+  // Global render weight for TTF glyphs: 0=Lighter, 1=Light, 2=Normal, 3=Bold, 4=Heavier.
+  static void setRenderWeight(uint8_t weight);
+  static uint8_t renderWeight();
+
   // Heap-critical teardown (mirrors SdCardFont::releaseResidentCaches): free
   // every rebuildable cache — the byte arenas, glyph tables, and the lazy bold/
   // italic/bold-italic FreeType faces — keeping only the regular face live so

@@ -415,6 +415,8 @@ class GfxRenderer {
   void fillRoundedRect(int x, int y, int width, int height, int cornerRadius, bool roundTopLeft, bool roundTopRight,
                        bool roundBottomLeft, bool roundBottomRight, Color color) const;
   void drawImage(const uint8_t bitmap[], int x, int y, int width, int height) const;
+  void drawGray2bppImage(int x, int y, int dstW, int dstH, const uint8_t* data, int srcW, int srcH,
+                         int rowBytes) const;
   void drawIcon(const uint8_t bitmap[], int x, int y, int size) const;
 #if CROSSPOINT_HIRES_UI_ICONS
   // Under a UI scale, drawIcon and drawMask draw an icon's hi-res artwork when

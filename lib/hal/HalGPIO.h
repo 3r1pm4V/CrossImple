@@ -78,6 +78,8 @@ class HalGPIO {
   // Start button GPIO and setup SPI for screen and SD card
   void begin();
   void prepareForDeepSleep();
+  void pauseTouchForLightSleep();
+  void resumeTouchAfterLightSleep();
 
   // Button input methods
   void update();
@@ -137,6 +139,7 @@ class HalGPIO {
   bool wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) const;
   // Two-finger pinch on release: scale < 1 pinched in, > 1 spread apart.
   bool wasPinch(float& scale) const;
+  bool isTouchPressed() const;
   bool wasTouchActivity() const;
   // Serial test hook: touch down at normalized panel coordinates, held for
   // holdMs (at least this loop pass), then lifted as a tap.

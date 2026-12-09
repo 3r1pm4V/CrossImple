@@ -5,6 +5,7 @@
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalDisplay.h>
+#include <HalStorage.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -16,6 +17,9 @@
 
 #include "AboutActivity.h"
 #include "BleSettingsActivity.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "MetalioBtAudioActivity.h"
+#endif
 #include "ButtonRemapActivity.h"
 #include "ClearCacheActivity.h"
 #include "ClockSettingsActivity.h"
@@ -34,6 +38,7 @@
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
 #include "TextSettingsActivity.h"
+#include "WifiCredentialStore.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
 #include "components/UITheme.h"
@@ -45,6 +50,55 @@
 namespace fui = freeink::ui;
 
 namespace {
+constexpr char kBackupDirectory[] = "/.crosspoint/backup";
+constexpr char kBackupFile[] = "/.crosspoint/backup/settings.json";
+constexpr unsigned kBackupVersion = 1;
+
+bool backupSettings() {
+  if (!Storage.ensureDirectoryExists(kBackupDirectory)) return false;
+  JsonDocument archive;
+  JsonDocument data;
+  archive["version"] = kBackupVersion;
+  // Wi-Fi passwords and other obfuscated fields use a device-specific key.
+  archive["device"] = ESP.getEfuseMac();
+  SETTINGS.toJson(data);
+  if (data.overflowed() || !archive["settings"].set(data.as<JsonVariantConst>())) return false;
+  data.clear();
+  WIFI_STORE.toJson(data);
+  if (data.overflowed() || !archive["wifi"].set(data.as<JsonVariantConst>())) return false;
+  return !archive.overflowed() && PersistableStoreBase::writeDocToFile(kBackupFile, archive);
+}
+
+bool restoreSettings() {
+  JsonDocument archive;
+  if (!PersistableStoreBase::readDocFromFile(kBackupFile, archive) ||
+      (archive["version"] | 0u) != kBackupVersion ||
+      (archive["device"] | uint64_t{0}) != ESP.getEfuseMac() ||
+      !archive["settings"]["orientation"].is<uint8_t>() ||
+      !archive["wifi"]["credentials"].is<JsonArrayConst>()) {
+    return false;
+  }
+
+  // Snapshot the previous Wi-Fi data for rollback if the settings write fails.
+  // Keep the live stores intact until the reboot loads the two published files.
+  JsonDocument previousWifi;
+  WIFI_STORE.toJson(previousWifi);
+  if (previousWifi.overflowed()) return false;
+  JsonDocument data;
+  if (!data.set(archive["wifi"].as<JsonVariantConst>()) ||
+      !PersistableStoreBase::writeDocToFile(WifiCredentialStore::getFilePath(), data)) {
+    return false;
+  }
+  if (data.set(archive["settings"].as<JsonVariantConst>()) &&
+      PersistableStoreBase::writeDocToFile(CrossPointSettings::getFilePath(), data)) {
+    return true;
+  }
+  if (!PersistableStoreBase::writeDocToFile(WifiCredentialStore::getFilePath(), previousWifi)) {
+    LOG_ERR("SETTINGS", "Could not roll back Wi-Fi settings after restore failure");
+  }
+  return false;
+}
+
 // Shared-list filtering for this board; false drops the row from the device UI
 // (it stays in the shared list for the web settings API).
 SettingsSection sectionFor(const SettingInfo& setting);
@@ -88,7 +142,8 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
   const bool shared = field == &CrossPointSettings::longPressButtonBehavior;
   switch (group) {
     case ControlsGroup::Power:
-      return power || field == &CrossPointSettings::pwrBtnFootnoteBack;
+      return power || field == &CrossPointSettings::pwrBtnFootnoteBack ||
+             field == &CrossPointSettings::lightSleepEnabled;
     case ControlsGroup::Front:
       return shared || menu || field == &CrossPointSettings::frontButtonFollowOrientation ||
              field == &CrossPointSettings::backShortToFileBrowser;
@@ -198,6 +253,9 @@ void SettingsActivity::rebuildSettings() {
   if (bleturner::status().compiledIn) {
     addAction(SettingsSection::Network, StrId::STR_BT_PAGE_TURNER, SettingAction::Bluetooth);
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  addAction(SettingsSection::Network, StrId::STR_BLUETOOTH_AUDIO, SettingAction::BluetoothAudio);
+#endif
   addAction(SettingsSection::Network, StrId::STR_KOREADER_SYNC, SettingAction::KOReaderSync);
   addAction(SettingsSection::Network, StrId::STR_OPDS_SERVERS, SettingAction::OPDSBrowser);
   addAction(SettingsSection::Network, StrId::STR_PLUGINS, SettingAction::Plugins);
@@ -210,6 +268,8 @@ void SettingsActivity::rebuildSettings() {
     addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
     addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
   }
+  addAction(SettingsSection::General, StrId::STR_SETTINGS_BACKUP, SettingAction::BackupSettings);
+  addAction(SettingsSection::General, StrId::STR_SETTINGS_RESTORE, SettingAction::RestoreSettings);
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
   rebuildRowItems();
 }
@@ -272,6 +332,11 @@ void SettingsActivity::activateIndex(const int index) {
 }
 
 void SettingsActivity::applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr) {
+  if (valuePtr == &CrossPointSettings::fontWeight) {
+    sdFontSystem.applyFontWeight(SETTINGS.fontWeight);
+    resetUi();
+    return;
+  }
   // Theme changes take effect immediately, on this screen — reload the theme
   // and re-derive the app's tokens so the very next repaint is in the new look.
   if (valuePtr != &CrossPointSettings::uiTheme) {
@@ -447,6 +512,39 @@ void SettingsActivity::toggleSelectedSetting() {
           return;
         }
         startActivityForResult(std::move(activity), resultHandler);
+        break;
+      }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      case SettingAction::BluetoothAudio: {
+        auto activity = makeUniqueNoThrow<MetalioBtAudioActivity>(renderer, mappedInput);
+        if (!activity) {
+          LOG_ERR("SETTINGS", "OOM: MetalioBtAudioActivity");
+          return;
+        }
+        startActivityForResult(std::move(activity), resultHandler);
+        break;
+      }
+#endif
+      case SettingAction::BackupSettings: {
+        const bool saved = backupSettings();
+        const char* options[] = {tr(STR_OK_BUTTON)};
+        optionPopup.showMessage("", saved ? tr(STR_SETTINGS_BACKUP_DONE) : tr(STR_SETTINGS_BACKUP_FAILED),
+                                options, 1, 0, nullptr);
+        break;
+      }
+      case SettingAction::RestoreSettings: {
+        const char* options[] = {tr(STR_CANCEL), tr(STR_CONFIRM)};
+        optionPopup.showMessage(tr(STR_SETTINGS_RESTORE), tr(STR_SETTINGS_RESTORE_CONFIRM), options, 2, 0,
+                                [this](int selected) {
+                                  if (selected != 1) return;
+                                  if (restoreSettings()) {
+                                    ESP.restart();
+                                    return;
+                                  }
+                                  const char* retryOptions[] = {tr(STR_OK_BUTTON)};
+                                  optionPopup.showMessage("", tr(STR_SETTINGS_RESTORE_FAILED), retryOptions, 1, 0,
+                                                          nullptr);
+                                });
         break;
       }
       case SettingAction::ClearCache:

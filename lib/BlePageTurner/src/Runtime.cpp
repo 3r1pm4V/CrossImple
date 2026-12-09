@@ -238,7 +238,7 @@ void armReconnectOnce() {
   }
 }
 
-bool serveReader() {
+bool serveReader(const bool touchActive) {
   bool acted = false;
   readerStartDeferred.store(false, std::memory_order_relaxed);
   armReconnectOnce();
@@ -257,6 +257,12 @@ bool serveReader() {
     const Peer peer = port::linked();
     router.table = tableFor(config->remotes, config->remoteCount, peer.addr, peer.name);
     router.chosen = true;
+  }
+  if (touchActive) {
+    // Drop presses and any pending hold so they cannot fire after the gesture.
+    drainRemote();
+    router.wait = {};
+    return false;
   }
   const bool viaTable = routes(router.table);
   while (port::popRaw(raw)) {
@@ -520,7 +526,9 @@ bool tick(const Scene& s) {
       idleSinceMs = 0;
       idleClockRunning = false;
     }
-    if (reader && !attemptInFlight.load(std::memory_order_acquire) && port::running()) acted = serveReader();
+    if (reader && !attemptInFlight.load(std::memory_order_acquire) && port::running()) {
+      acted = serveReader(s.touchActive);
+    }
     // At Home nothing takes a remote's presses; drop them rather than carry them into the next book.
     // The remote links here too, so the book finds it up.
     if (home && !attemptInFlight.load(std::memory_order_acquire) && port::running()) {

@@ -9,6 +9,10 @@
 #include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
 #include "ReaderUtils.h"
+#include "SdCardFontSystem.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "audio/MetalioTtsService.h"
+#endif
 #include "components/UITheme.h"
 #include "util/PluginEvents.h"
 #include "util/SlideSwitch.h"
@@ -89,6 +93,12 @@ void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const 
   if (SETTINGS.dictionaryName[0] != '\0') {
     items.push_back({MenuAction::DICTIONARY, StrId::STR_LOOKUP});
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  items.push_back({MenuAction::READ_ALOUD,
+                   MetalioTtsService::instance().isActive() ? StrId::STR_STOP_READ_ALOUD : StrId::STR_START_READ_ALOUD});
+  items.push_back({MenuAction::MP3_PLAYER, StrId::STR_MUSIC});
+  items.push_back({MenuAction::BT_AUDIO, StrId::STR_BLUETOOTH_AUDIO});
+#endif
   items.push_back({MenuAction::ROTATE_SCREEN, StrId::STR_ORIENTATION});
   items.push_back({MenuAction::AUTO_PAGE_TURN, StrId::STR_AUTO_TURN_PAGES_PER_MIN});
   items.push_back({MenuAction::GO_TO_PERCENT, StrId::STR_GO_TO_PERCENT});
@@ -103,6 +113,9 @@ void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const 
     items.push_back({MenuAction::SYNC, StrId::STR_SYNC_PROGRESS});
   }
   items.push_back({MenuAction::DELETE_CACHE, StrId::STR_DELETE_CACHE});
+  items.push_back({MenuAction::PAGE_BACKGROUND, StrId::STR_PAGE_BACKGROUND});
+  items.push_back({MenuAction::PARAGRAPH_INDENT, StrId::STR_PARAGRAPH_INDENTATION});
+  items.push_back({MenuAction::FONT_WEIGHT, StrId::STR_FONT_WEIGHT});
   items.push_back({MenuAction::TEXT_SETTINGS, StrId::STR_TEXT_SETTINGS});
 }
 
@@ -155,6 +168,44 @@ void EpubReaderMenuActivity::activateIndex(const int index) {
     optionPopup.show(I18N.get(StrId::STR_AUTO_TURN_PAGES_PER_MIN), pageTurnLabels.data(),
                      static_cast<int>(pageTurnLabels.size()), selectedPageTurnOption, [this](int idx) {
                        selectedPageTurnOption = idx;
+                       requestUpdate();
+                     });
+    requestUpdate();
+    return;
+  }
+
+  if (selectedAction == MenuAction::PAGE_BACKGROUND) {
+    const uint8_t currentBg = SETTINGS.pageBackground < pageBackgroundLabels.size() ? SETTINGS.pageBackground : 0;
+    optionPopup.show(StrId::STR_PAGE_BACKGROUND, pageBackgroundLabels.data(),
+                     static_cast<int>(pageBackgroundLabels.size()), currentBg, [this](int idx) {
+                       SETTINGS.pageBackground = static_cast<uint8_t>(idx);
+                       SETTINGS.saveToFile();
+                       requestUpdate();
+                     });
+    requestUpdate();
+    return;
+  }
+
+  if (selectedAction == MenuAction::PARAGRAPH_INDENT) {
+    const uint8_t currentIndent =
+        SETTINGS.paragraphIndentSpaces < indentLabels.size() ? SETTINGS.paragraphIndentSpaces : 2;
+    optionPopup.show(I18N.get(StrId::STR_PARAGRAPH_INDENTATION), indentLabels.data(),
+                     static_cast<int>(indentLabels.size()), currentIndent, [this](int idx) {
+                       SETTINGS.paragraphIndentSpaces = static_cast<uint8_t>(idx);
+                       SETTINGS.saveToFile();
+                       requestUpdate();
+                     });
+    requestUpdate();
+    return;
+  }
+
+  if (selectedAction == MenuAction::FONT_WEIGHT) {
+    const uint8_t currentWeight = SETTINGS.fontWeight < fontWeightLabels.size() ? SETTINGS.fontWeight : 5;
+    optionPopup.show(tr(STR_FONT_WEIGHT), fontWeightLabels.data(), static_cast<int>(fontWeightLabels.size()),
+                     currentWeight, [this](int idx) {
+                       SETTINGS.fontWeight = static_cast<uint8_t>(idx);
+                       SETTINGS.saveToFile();
+                       sdFontSystem.applyFontWeight(SETTINGS.fontWeight);
                        requestUpdate();
                      });
     requestUpdate();
@@ -234,6 +285,16 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
       menuRowItems[i].value = I18N.get(orientationLabels[pendingOrientation]);
     } else if (action == MenuAction::AUTO_PAGE_TURN) {
       menuRowItems[i].value = pageTurnLabels[selectedPageTurnOption];
+    } else if (action == MenuAction::PAGE_BACKGROUND) {
+      const uint8_t bgIdx = SETTINGS.pageBackground < pageBackgroundLabels.size() ? SETTINGS.pageBackground : 0;
+      menuRowItems[i].value = I18N.get(pageBackgroundLabels[bgIdx]);
+    } else if (action == MenuAction::PARAGRAPH_INDENT) {
+      const uint8_t indentIdx =
+          SETTINGS.paragraphIndentSpaces < indentLabels.size() ? SETTINGS.paragraphIndentSpaces : 2;
+      menuRowItems[i].value = indentLabels[indentIdx];
+    } else if (action == MenuAction::FONT_WEIGHT) {
+      const uint8_t weightIdx = SETTINGS.fontWeight < fontWeightLabels.size() ? SETTINGS.fontWeight : 5;
+      menuRowItems[i].value = fontWeightLabels[weightIdx];
     } else if (action == MenuAction::NIGHT_MODE) {
       GUI.setCheckboxRow(menuRowItems[i], SETTINGS.screenInverted);
     } else if (action == MenuAction::BLUETOOTH) {

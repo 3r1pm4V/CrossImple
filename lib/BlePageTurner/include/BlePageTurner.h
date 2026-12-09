@@ -143,6 +143,7 @@ struct Scene {
   bool storageBusy;   // USB drive or file transfer owns the card
   bool wifiOn;
   bool sleeping;  // on the way to sleep
+  bool touchActive;  // a screen contact is held or changed this pass
   bool localKey;  // a page key (or touch) of the device was released this pass
 };
 

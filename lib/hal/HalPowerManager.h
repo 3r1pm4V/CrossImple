@@ -51,6 +51,10 @@ class HalPowerManager {
   // awake at the low-power clock until the power key. setup() calls it again
   // straight away after a wake that was not the power key.
   [[noreturn]] void sleepOnExpanderKey() const;
+
+  // Enter ESP32-S31 light sleep for up to `sleepUs`, waking on touch INT,
+  // expander key INT, or the timer. Returns true if light sleep actually ran.
+  bool enterLightSleep(HalGPIO& gpio, uint64_t sleepUs, bool& wokeByTimer, bool powerKeyOnly = false);
 #endif
 
 #if FREEINK_DEVICE_PICCO

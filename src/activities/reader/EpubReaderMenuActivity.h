@@ -30,7 +30,16 @@ class EpubReaderMenuActivity final : public UiListActivity {
     GO_HOME,
     SYNC,
     DELETE_CACHE,
-    DICTIONARY
+    DICTIONARY,
+    PAGE_BACKGROUND,
+    PARAGRAPH_INDENT,
+    FONT_WEIGHT
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    ,
+    READ_ALOUD,
+    MP3_PLAYER,
+    BT_AUDIO
+#endif
   };
 
   struct MenuItem {
@@ -57,7 +66,7 @@ class EpubReaderMenuActivity final : public UiListActivity {
   // fixed-capacity array avoids any heap allocation for the row list. Labels
   // are set once in the constructor (buildMenuRowItems()); buildScreen()
   // only refreshes rows whose values reflect live state.
-  static constexpr size_t MAX_MENU_ITEMS = 19;
+  static constexpr size_t MAX_MENU_ITEMS = 25;
   freeink::ui::ListItem menuRowItems[MAX_MENU_ITEMS]{};
   void buildMenuRowItems();
 
@@ -85,6 +94,12 @@ class EpubReaderMenuActivity final : public UiListActivity {
   const std::vector<StrId> orientationLabels = {StrId::STR_PORTRAIT, StrId::STR_LANDSCAPE_CW, StrId::STR_INVERTED,
                                                 StrId::STR_LANDSCAPE_CCW};
   const std::vector<const char*> pageTurnLabels = {I18N.get(StrId::STR_STATE_OFF), "1", "3", "6", "12"};
+  const std::vector<StrId> pageBackgroundLabels = {
+      StrId::STR_STATE_OFF,      StrId::STR_PAGE_BG_DOTS_FINE, StrId::STR_PAGE_BG_DOTS_DENSE,
+      StrId::STR_PAGE_BG_DASH_THIN, StrId::STR_PAGE_BG_DASH_THICK, StrId::STR_PAGE_BG_LINE_THIN,
+      StrId::STR_PAGE_BG_LINE_THICK, StrId::STR_PAGE_BG_GRID_DOTTED, StrId::STR_PAGE_BG_GRID};
+  const std::vector<const char*> indentLabels = {"0", "1", "2", "3", "4", "5"};
+  const std::vector<const char*> fontWeightLabels = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"};
   int currentPage = 0;
   int totalPages = 0;
   int bookProgressPercent = 0;

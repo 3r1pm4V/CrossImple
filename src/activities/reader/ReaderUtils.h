@@ -178,9 +178,9 @@ inline bool isTouchMenuTap(const GfxRenderer& renderer, const MappedInputManager
 inline bool isTouchMenuGesture(const GfxRenderer& renderer, const MappedInputManager& input) {
   if (!input.hasTouch()) return false;
   if (input.wasMenuGesture()) return true;
-  // Bottom-edge up-swipe variant: only selectable on home-key boards, where
-  // Home is the capacitive key and the bottom edge is otherwise unused.
-  if (SETTINGS.showReaderMenu == CrossPointSettings::READER_MENU_SWIPE_UP && input.wasReaderMenuSwipeUp()) {
+  // Bottom-edge up-swipe: open the reader menu whenever the touch menu is not
+  // explicitly turned off, even if center-tap is also active.
+  if (SETTINGS.showReaderMenu != CrossPointSettings::READER_MENU_OFF && input.wasReaderMenuSwipeUp()) {
     return true;
   }
   return isTouchMenuTap(renderer, input);

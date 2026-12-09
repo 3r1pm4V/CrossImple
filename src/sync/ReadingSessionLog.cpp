@@ -17,6 +17,7 @@
 #include <ctime>
 
 #include "SyncRequest.h"
+#include "activities/reader/ReaderSession.h"
 
 namespace {
 constexpr char LOG_PATH[] = "/.crosspoint/reading_sessions.jsonl";
@@ -28,6 +29,20 @@ constexpr size_t BATCH_SIZE = 20;  // server limit per request
 constexpr size_t MAX_BATCHES = 10;
 constexpr size_t MAX_LINE = 512;
 constexpr int MAX_TITLE_BYTES = 80;
+// Dashboard startup may inspect the recent log tail once. Older records stay
+// in the history without making the first dashboard paint scan the whole card.
+constexpr size_t PACE_LOOKBACK_BYTES = 16 * 1024;
+
+struct ReadingPace {
+  std::string bookPath;
+  int64_t startTime = 0;
+  uint32_t sessionSeconds = 0;
+  uint32_t words = 0;
+  uint32_t wordSeconds = 0;
+};
+
+ReadingPace latestPace;
+bool paceLookupDone = false;
 
 // Server limits; a session outside them would make the server reject its whole batch.
 constexpr int64_t MIN_START = 946684800;  // 2000-01-01
@@ -85,6 +100,40 @@ bool saveOffset(const std::string& account, const size_t offset) {
 }
 }  // namespace
 
+void readingSessionLog::rememberReadingPace(const std::string& bookPath, const ReaderSession& session) {
+  latestPace.bookPath = bookPath;
+  latestPace.startTime = session.startTime();
+  latestPace.sessionSeconds = session.durationSeconds();
+  latestPace.words = session.wordsRead();
+  latestPace.wordSeconds = session.wordReadingSeconds();
+  paceLookupDone = true;
+}
+
+uint16_t readingSessionLog::latestWordsPerMinute() {
+  if (!paceLookupDone) {
+    paceLookupDone = true;
+    HalFile file = Storage.open(LOG_PATH);
+    if (file) {
+      const auto buffer = makeUniqueNoThrow<char[]>(MAX_LINE + 1);
+      if (buffer) {
+        const size_t size = file.size();
+        size_t offset = size > PACE_LOOKBACK_BYTES ? size - PACE_LOOKBACK_BYTES : 0;
+        if (offset != 0) readLine(file, offset, buffer.get(), MAX_LINE + 1);
+        JsonDocument entry;
+        while (readLine(file, offset, buffer.get(), MAX_LINE + 1)) {
+          if (!SyncRequest::parse(entry, buffer.get(), strlen(buffer.get()))) continue;
+          const uint32_t words = entry["words"] | 0u;
+          const uint32_t seconds = entry["word_secs"] | 0u;
+          if (words == 0 || seconds == 0) continue;
+          latestPace.words = words;
+          latestPace.wordSeconds = seconds;
+        }
+      }
+    }
+  }
+  return ReaderSession::wordsPerMinute(latestPace.words, latestPace.wordSeconds);
+}
+
 bool readingSessionLog::append(const std::string& document, const std::string& bookPath, const std::string& title,
                                const int64_t startTime, const uint32_t seconds, const uint16_t startProgressBp,
                                const uint16_t endProgressBp) {
@@ -93,6 +142,11 @@ bool readingSessionLog::append(const std::string& document, const std::string& b
   doc["doc"] = document;
   doc["start"] = startTime;
   doc["secs"] = seconds;
+  if (latestPace.words > 0 && latestPace.startTime == startTime &&
+      latestPace.sessionSeconds == seconds && latestPace.bookPath == bookPath) {
+    doc["words"] = latestPace.words;
+    doc["word_secs"] = latestPace.wordSeconds;
+  }
   doc["tz"] = utcOffsetMinutes(static_cast<time_t>(startTime));
   doc["from"] = startProgressBp;
   doc["to"] = endProgressBp;

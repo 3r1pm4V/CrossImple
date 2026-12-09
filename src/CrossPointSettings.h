@@ -180,6 +180,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     PWR_SYNC = 8,
     PWR_READER_MENU = 9,
     PWR_FRONTLIGHT = 10,
+    PWR_LIGHT_SLEEP = 11,
     SHORT_PWRBTN_COUNT
   };
 
@@ -207,8 +208,32 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     LONG_PRESS_BUTTON_BEHAVIOR_COUNT
   };
 
-  // UI Theme
-  enum UI_THEME { CLASSIC = 0, LYRA = 1, LYRA_3_COVERS = 2, ROUNDEDRAFF = 3, COVER_GRID = 4 };
+  enum PAGE_BACKGROUND {
+    PAGE_BG_NONE,
+    PAGE_BG_DOTS_FINE,
+    PAGE_BG_DOTS_DENSE,
+    PAGE_BG_DASH_THIN,
+    PAGE_BG_DASH_THICK,
+    PAGE_BG_LINE_THIN,
+    PAGE_BG_LINE_THICK,
+    PAGE_BG_GRID_DOTTED,
+    PAGE_BG_GRID,
+    PAGE_BACKGROUND_COUNT
+  };
+  uint8_t pageBackground = PAGE_BG_NONE;
+
+  // UI Theme. Raw values are persisted in settings; keep existing values stable.
+  enum UI_THEME {
+    CLASSIC = 0,
+    LYRA = 1,
+    LYRA_3_COVERS = 2,
+    ROUNDEDRAFF = 3,
+    COVER_GRID = 4,
+    DPREADER_HOME = 5,
+    DESKTOP = 6,
+    DASHBOARD = 7,
+    NOEL_DESKTOP = 8
+  };
 
   // Image rendering in EPUB reader. IMAGES_DISPLAY_BW lays images out like
   // IMAGES_DISPLAY but draws them as a B/W dither, so image pages skip the
@@ -281,6 +306,16 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t clockUtcOffsetQ = 48;
   // Clock display format: 0 = 24-hour, 1 = 12-hour
   uint8_t clockFormat = 0;
+  enum DATE_FORMAT {
+    DATE_DMY_SLASH = 0,
+    DATE_DMY_DOT = 1,
+    DATE_DMY_DASH = 2,
+    DATE_DM_SLASH = 3,
+    DATE_DM_DOT = 4,
+    DATE_DM_DASH = 5,
+    DATE_FORMAT_COUNT
+  };
+  uint8_t dateFormat = DATE_DMY_SLASH;
   // Index into the timezone table (src/util/Timezones.cpp, append-only).
   // 255 = never chosen; falls back to the legacy UTC offset, then UTC.
   uint8_t clockTimezone = 255;
@@ -302,8 +337,13 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t characterSpacing = CHARACTER_SPACING_OFFSET;
   int8_t getCharacterSpacing() const { return static_cast<int8_t>(characterSpacing - CHARACTER_SPACING_OFFSET); }
   uint8_t textAntiAliasing = 1;
+
+  static constexpr uint8_t FONT_WEIGHT_MIN = 0;
+  static constexpr uint8_t FONT_WEIGHT_MAX = 10;
+  static constexpr uint8_t FONT_WEIGHT_DEFAULT = 5;
+  uint8_t fontWeight = FONT_WEIGHT_DEFAULT;
   // Short power button click behaviour
-  uint8_t shortPwrBtn = IGNORE;
+  uint8_t shortPwrBtn = defaultShortPwrBtn();
   // Power double click (see hasPowerDoubleClick()); Ignore disables the
   // single-click delay.
   uint8_t doublePwrBtn = defaultDoublePwrBtn();
@@ -338,6 +378,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t paragraphAlignment = JUSTIFIED;
   // Auto-sleep timeout setting (default 10 minutes). Legacy sleepTimeout enum values are migration-only.
   uint8_t sleepTimeoutMinutes = 10;
+  uint8_t lightSleepEnabled = 0;
   // E-ink refresh frequency (default 15 pages)
   uint8_t refreshFrequency = REFRESH_15;
   uint8_t hyphenationEnabled = 0;
@@ -421,8 +462,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Master reader-touch toggle on boards with a touch controller.
   uint8_t touchReaderControls = TOUCH_READER_ON;
   // Which gestures turn the page in each direction (PAGE_TURN_GESTURE).
-  uint8_t pageTurnGesture = SWIPE_ONLY;
-  uint8_t previousPageGesture = SWIPE_ONLY;
+  uint8_t pageTurnGesture = TAP_AND_SWIPE;
+  uint8_t previousPageGesture = TAP_AND_SWIPE;
   // Reader menu open gesture (SHOW_READER_MENU: off / center tap / bottom-edge
   // up-swipe). Only surfaced on home-key boards, where Home is the capacitive
   // key and the bottom edge is free; elsewhere it stays at the Tap default.
@@ -475,13 +516,16 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   static bool hasPowerDoubleClick() {
     return BoardConfig::ACTIVE.inputStyle != BoardConfig::InputStyle::DigitalConfirmPowerHold;
   }
+  static uint8_t defaultShortPwrBtn() {
+    return BoardConfig::isMetalioEInk4Plus() ? SLEEP : IGNORE;
+  }
   // Frontlight toggle where it shipped enabled; off elsewhere, so a single
   // click has no double-click wait unless the user picks an action.
   static uint8_t defaultDoublePwrBtn() {
     return (BoardConfig::isX4Pro() || BoardConfig::isEegoA4()) ? PWR_FRONTLIGHT : IGNORE;
   }
   uint16_t getPowerButtonDuration() const {
-    if (shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP) return 10;
+    if (shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP && !BoardConfig::isMetalioEInk4Plus()) return 10;
     // EEGO A4: the hold must last 400 ms longer.
     return PowerButtonInput::LONG_PRESS_MS + (BoardConfig::isEegoA4() ? 400 : 0);
   }
