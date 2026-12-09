@@ -327,7 +327,8 @@ DesktopStatsSnapshot collectDesktopStats(const GlobalReadingStats* globalStats) 
   return out;
 }
 
-void drawStatsCards(const GfxRenderer& renderer, const Rect& area, const GlobalReadingStats* globalStats) {
+void drawStatsCards(const GfxRenderer& renderer, const Rect& area, const GlobalReadingStats* globalStats,
+                    const BookReadingStats* bookStats) {
   const DesktopStatsSnapshot snap = collectDesktopStats(globalStats);
   const int cardW = (area.width - kGap) / 2;
   const Rect leftCard{area.x, area.y, cardW, area.height};
@@ -338,13 +339,23 @@ void drawStatsCards(const GfxRenderer& renderer, const Rect& area, const GlobalR
   renderer.fillRoundedRect(rightCard.x, rightCard.y, rightCard.width, rightCard.height, kCardRadius, Color::White);
   renderer.drawRoundedRect(rightCard.x, rightCard.y, rightCard.width, rightCard.height, 1, kCardRadius, true);
 
-  // Left card: Today's reading
+  // Left card: Today's reading + Reading speed (WPM)
   constexpr int pad = 14;
   char buf[48];
-  renderer.drawText(UI_10_FONT_ID, leftCard.x + pad, leftCard.y + 18, "Today's reading", true);
+  renderer.drawText(UI_10_FONT_ID, leftCard.x + pad, leftCard.y + 14, "Today's reading", true);
 
   snprintf(buf, sizeof(buf), "%lu min", static_cast<unsigned long>(snap.todayMinutes));
-  renderer.drawText(UI_12_FONT_ID, leftCard.x + pad, leftCard.y + 60, buf, true, EpdFontFamily::BOLD);
+  renderer.drawText(UI_12_FONT_ID, leftCard.x + pad, leftCard.y + 42, buf, true, EpdFontFamily::BOLD);
+
+  renderer.drawText(UI_10_FONT_ID, leftCard.x + pad, leftCard.y + 82, tr(STR_STATS_WORDS_PER_MIN), true);
+
+  const uint16_t wpm = bookStats ? bookStats->wordsPerMinute() : 0;
+  if (wpm > 0) {
+    snprintf(buf, sizeof(buf), "%u wpm", static_cast<unsigned>(wpm));
+  } else {
+    snprintf(buf, sizeof(buf), "-- wpm");
+  }
+  renderer.drawText(UI_12_FONT_ID, leftCard.x + pad, leftCard.y + 110, buf, true, EpdFontFamily::BOLD);
 
   if (snap.streakDays > 0) {
     snprintf(buf, sizeof(buf), tr(STR_STATS_DAY_STREAK_FORMAT), static_cast<unsigned>(snap.streakDays));
@@ -605,7 +616,7 @@ void DesktopTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const s
     pendingWallpaperGrayscale = false;
   }
 
-  drawStatsCards(renderer, layout.statsRect, globalStats);
+  drawStatsCards(renderer, layout.statsRect, globalStats, stats);
   drawContinueReadingOverlay(renderer, layout.bookCardRect, layout.bookThumbRect, recentBooks, stats, progressPercent,
                              true);
 

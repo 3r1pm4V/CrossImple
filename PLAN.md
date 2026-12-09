@@ -43,6 +43,10 @@ flowchart LR
 
 ### Phase 1: Kiểm tra chéo & Static Analysis (Non-Metalio + Simulator)
 
+- [ ] **X4 Classic — Kiểm tra wake từ ảnh ngủ grayscale**
+  - Giữ ảnh ngủ trên màn cho tới khi trang đọc hoặc Home sẵn sàng. Tiêu chí trên máy thật là không có lần nháy đen riêng trước màn đích.
+  - So sánh Quick Resume, ảnh ngủ đen trắng, ảnh ngủ grayscale và Book Collage. Kiểm tra bóng ảnh ở lần vẽ đầu và thời gian từ lúc nhấn nguồn tới khi thấy màn đích.
+
 - [x] (Codex) **Sửa lỗi review mở sách và màn hình ngủ Book Collage**
   - Đã sửa `ReaderActivity.{cpp,h}`, `SleepActivity.cpp`, `SleepCollage.{cpp,h}` và `CHANGELOG.md`. Build `x4-classic` và `default` đều thành công.
 
@@ -117,6 +121,7 @@ flowchart LR
   - **Verify:** `pio run -e default` PASS (RAM 20.9%, Flash 88.9%, touch gate audit passed); `pio run -e metalio-eink4` PASS (RAM 37.2%, Flash 88.6%).
 
 - [ ] **TASK-05: QA thực tế MP3 Player, Read-Aloud TTS, BT Audio & Deep Sleep trên Metalio E-Ink 4**
+  - **Hoãn đến khi có thiết bị.** Đo dòng pin trong 5 phút light sleep đầu và sau khi tắt nguồn. Kiểm tra nhánh GPIO wake khi cắm USB, rồi đo thời gian mở lại EPUB từ light sleep.
   - **Gợi ý thực thi:** `[OpenCode]` (hướng dẫn/đọc serial log khi user test trên máy thật)
   - **Phạm vi file:** Không sửa code trừ khi phát hiện bug; log kết quả vào phần ghi chú task trong `PLAN.md`.
   - **Mô tả chi tiết:** Flash `.pio/build/metalio-eink4/firmware-metalio-eink4.bin` lên thiết bị thật và kiểm tra tuần tự:
@@ -136,3 +141,67 @@ flowchart LR
   - **Verify:** ESP-IDF v6.1 / ESP32-S31, Full 0.30.0-vn và Love Book 0.30.0-love-vn PASS, đúng chip, layout và SHA-256. Manifest Full khớp ảnh build local.
   - **Host tests:** EPUB dual-TOC và EPUB lớn, AA/NVS, history/NFC-NFD, cache fallback, chapter jump, touch, frontlight/light schedule và OTA parser/edition PASS (Windows shims khi cần).
   - **Còn lại:** QA thiết bị, OTA qua mạng và patch SDMMC ngoài scope build. Không stage, commit, push, flash hay xuất bản.
+
+---
+
+### Phase 4: Metalio E-Ink 4 Plus (`metalio4plus-cp/`, nhánh `metalio4plus-crosspoint`)
+
+> **Ngữ cảnh:**
+> - Worktree `metalio4plus/` (nhánh `metalio4plus`, dpReader31 / ESP-IDF v6.1) đang **TẠM NGƯNG** — giữ nguyên read-only làm nguồn tham chiếu giao diện dpReader.
+> - Worktree mới `metalio4plus-cp/` (nhánh `metalio4plus-crosspoint`, tách từ `crosspoint/feat-metalio-eink4plus` @ `82b59e257`) là nhánh làm việc chính.
+> - **Baseline build:** `pio run -d metalio4plus-cp -e metalio_eink4_plus` **PASS** (RAM `37.4%` / 122,624 B, Flash `96.7%` / 6,334,798 B — dư ~218 KB Flash, cần kiểm soát dung lượng Flash khi port UI/tính năng).
+> - **Lưu ý Windows:** `metalio4plus-cp/scripts/sdfat_patches/*.patch` cần giữ line ending `LF` (nếu Git checkout ra `CRLF`, `patch_sdfat.py` sẽ báo không khớp `FsCache.cpp`).
+
+- [x] (Antigravity) **M4P-01: Đối chiếu tối ưu CrossImple (`main`) & lập bản đồ giao diện dpReader (`metalio4plus/`)**
+  - **Gợi ý thực thi:** `[Antigravity]`
+  - **Phạm vi file:** Chỉ đọc `metalio4plus/` (tham chiếu), `main` (`PLAN.md` TASK-08..11, `src/main.cpp`, `src/activities/reader/`, `lib/Epub/`), và `metalio4plus-cp/src/`. Không sửa code runtime.
+  - **Kết quả đối chiếu:**
+    - *Đã có sẵn trong `metalio4plus-cp` (`82b59e257`):* `#4619` reuse EPUB archive, `#4603` reuse dir handles, `#4609` shrink built-in font tables, `#4584` avoid double reader overlay, `#4600` skip missing cover retries, `#4661` TTF prewarm, `#4620` fast sleep blank, `82b59e257` Home cover reload/redraw, `899f10e7a` grayscale re-render, `9f366cb21` fast gray copy.
+    - *Cần port từ `main` (`M4P-02` -> `[Codex]`):* (1) `src/main.cpp` hot-path `loop()` (single `millis()` timestamp, change-guard `setFadingFix`, rate-limit `halTiltSensor.update`); (2) `EpubReaderActivity.cpp` & `HomeActivity.cpp` (skip unchanged `APP_STATE`/`SETTINGS`/stats SD writes, coalesce open feedback, reuse `HomeActivity` recent-store cache).
+    - *Bản đồ UI dpReader (`M4P-03` -> `[OpenCode]`):* `metalio4plus-cp` hiện chỉ có `BaseTheme`, `LyraTheme`, `Lyra3CoversTheme`, `RoundedRaffTheme`. `home_desktop.inc` & `home_dashboard.inc` trong `metalio4plus/` thực chất tương ứng `DesktopTheme` & `DashboardTheme` của CrossImple `main`; `home.inc` là layout dpReader gốc (header goal ring + avatar, Continue card, 4-button Utility card). Port sang `BaseTheme` + `HomeActivity` (`684×1216` portrait / `renderer` dimensions), dùng `tr(STR_*)`, chú ý giới hạn Flash (`96.7%`, còn ~`218 KB`).
+    - *UI extras (`M4P-04`):* `lock_screen.c`, `ui_quick_menu*`, `ui_reader_background*` -> `boot_sleep/`, reader overlay & page background.
+
+- [x] (Codex) **M4P-02: Port các tối ưu lõi & Reader từ CrossImple (`main`) vào `metalio4plus-cp/`**
+  - **Gợi ý thực thi:** `[Codex]`
+  - **Phạm vi file:** `metalio4plus-cp/src/main.cpp`, `metalio4plus-cp/src/activities/reader/EpubReaderActivity.{h,cpp}`.
+  - **Hoàn thành:** `main.cpp` dùng một `millis()` mỗi vòng lặp, giới hạn `halTiltSensor.update()` ở 20 Hz, chỉ gọi `setFadingFix()` khi giá trị thay đổi; `EpubReaderActivity` bỏ ghi `APP_STATE`/`SETTINGS` dư thừa và tái sử dụng popup indexing khi dựng trang đầu. Build `metalio_eink4_plus` PASS (RAM `37.4%`, Flash `96.7%`).
+
+- [x] (OpenCode) **M4P-03: Port giao diện Home / Dashboard / Desktop từ dpReader (`metalio4plus/`)**
+  - **Gợi ý thực thi:** `[OpenCode]`
+  - **Phạm vi file:** `metalio4plus-cp/src/components/themes/dpreader/`, `metalio4plus-cp/src/components/UITheme.cpp`, `metalio4plus-cp/src/components/themes/BaseTheme.h`, `metalio4plus-cp/src/activities/home/HomeActivity.cpp`, `metalio4plus-cp/src/CrossPointSettings.h`, `metalio4plus-cp/src/SettingsList.h`, `metalio4plus-cp/lib/I18n/translations/english.yaml`.
+  - **Hoàn thành:** Thêm `DpReaderTheme`, `DpReaderHomeTheme`, `DpReaderDesktopTheme`, `DpReaderDashboardTheme` (theme ID 5–7), i18n keys và wiring `HomeActivity`. Antigravity sửa thêm `DpReaderTheme::drawRing` trong `DpReaderDesktopTheme.cpp:31`. Build tổng hợp `metalio_eink4_plus` với `M4P-02 + M4P-03` **PASS** (RAM `37.4%` / 122,648 B, Flash `97.0%` / 6,354,926 B, còn `198,674 B`).
+
+- [x] (Antigravity) **M4P-04: Port Quick Menu, Lock Screen & Reader UI extras từ dpReader**
+  - **Gợi ý thực thi:** `[Antigravity]`
+  - **Phạm vi file:** `metalio4plus-cp/src/activities/boot_sleep/SleepActivity.cpp`, `metalio4plus-cp/src/components/themes/dpreader/DpReaderTheme.h`.
+  - **Hoàn thành:** `metalio4plus-cp` đã có sẵn `ReaderToolbarUi` và Frontlight panel của FreeInkUI; đã bổ sung màn hình sleep/lock card phong cách dpReader vào `SleepActivity::renderDefaultSleepScreen()` khi dùng theme `DPREADER_HOME`/`DESKTOP`/`DASHBOARD` (tái sử dụng `DpReaderTheme::canvasFor`/`drawCard`/`drawRing` + `MoonIcon` + tên sách đang đọc). Build `metalio_eink4_plus` **PASS** (RAM `37.4%` / 122,648 B, Flash `97.0%` / 6,355,668 B, chỉ +742 B).
+
+- [x] (Antigravity) **M4P-05: Integration Build & Smoke Check cho Metalio E-Ink 4 Plus**
+  - **Gợi ý thực thi:** `[Codex]` / `[Antigravity]`
+  - **Phạm vi file:** `metalio4plus-cp/CHANGELOG.md`, kiểm tra tổng thể `metalio4plus-cp/`.
+  - **Hoàn thành:** Đã cập nhật `metalio4plus-cp/CHANGELOG.md` tổng hợp các tính năng `M4P-02`..`M4P-10`. Chạy `pio run -d metalio4plus-cp -e metalio_eink4_plus` **PASS** (RAM `40.4%` / 132,444 B từ 327,680 B, Flash `83.2%` / 5,452,140 B từ 6,553,600 B, `firmware.bin` 5,470,800 B). Còn lại: QA trực tiếp trên máy Metalio E-Ink 4 Plus thật.
+
+- [x] (Codex) **M4P-06: Thêm 8 mẫu khung viền & nền trang đọc (`Page Borders / Background`) vào `metalio4plus-cp/`**
+  - **Gợi ý thực thi:** `[Codex]` code -> `[OpenCode]` review & verify build.
+  - **Phạm vi file:** `metalio4plus-cp/src/CrossPointSettings.h`, `metalio4plus-cp/src/SettingsList.{h,cpp}`, `metalio4plus-cp/src/activities/reader/EpubReaderActivity.{h,cpp}`, `metalio4plus-cp/lib/I18n/translations/{english,vietnamese}.yaml`.
+  - **Hoàn thành:** Thêm 8 chế độ (`Off` + 7 kiểu nét/ô lưới) cho EPUB/TXT/Markdown theo kích thước `renderer` động; OpenCode review PASS.
+
+- [x] (Codex) **M4P-07: Ưu tiên cử chỉ cảm ứng trước lệnh lật trang BLE**
+  - **Gợi ý thực thi:** `[Codex]` code -> `[OpenCode]` review & verify build.
+  - **Phạm vi file:** `metalio4plus-cp/src/main.cpp`, `metalio4plus-cp/lib/hal/HalGPIO.{h,cpp}`.
+  - **Hoàn thành:** Truyền `scene.touchActive` (`isTouchPressed() || wasTouchActivity()`) vào `bleturner::tick(scene)` để `serveReader()` bỏ qua/xả lệnh BLE khi đang chạm/vuốt; OpenCode review PASS.
+
+- [x] (Codex) **M4P-08: Sao lưu & khôi phục cài đặt ra thẻ SD (`Settings Backup / Restore`)**
+  - **Gợi ý thực thi:** `[Codex]` code -> `[OpenCode]` review & verify build.
+  - **Phạm vi file:** `metalio4plus-cp/src/activities/settings/SettingsActivity.{h,cpp}`, `metalio4plus-cp/src/SettingsList.{h,cpp}`, `metalio4plus-cp/lib/I18n/translations/{english,vietnamese}.yaml`.
+  - **Hoàn thành:** Sao lưu/khôi phục `SETTINGS` + `WIFI_STORE` tại `/.crosspoint/backup/settings.json` (kiểm tra version, eFuse MAC, rollback Wi-Fi nếu lỗi, `ESP.restart()` sau khi khôi phục). Build `metalio_eink4_plus` PASS (RAM `40.0%` / 131,192 B, Flash `81.1%` / 5,316,196 B); OpenCode review PASS.
+
+- [x] (Codex) **M4P-09: Đo tốc độ đọc `WPM` (`Words/Min`) trên `metalio4plus-cp/`**
+  - **Gợi ý thực thi:** `[Codex]`
+  - **Phạm vi file:** `metalio4plus-cp/src/sync/ReadingSessionLog.{h,cpp}`, `metalio4plus-cp/src/activities/reader/{ReaderSession.{h,cpp},EpubReaderActivity.cpp}`, `metalio4plus-cp/src/components/themes/dpreader/DpReaderDashboardTheme.cpp`.
+  - **Hoàn thành:** Tính `WPM` trung bình từ số từ trên các trang đã đọc & thời gian đọc trong `ReaderSession`/`ReadingSessionLog`, hiển thị lên `DpReaderDashboardTheme` (`--` khi chưa có mẫu). Host checks WPM/sync PASS.
+
+- [x] (OpenCode) **M4P-10: Bàn phím tiếng Việt `Telex` cho `KeyboardEntryActivity`**
+  - **Gợi ý thực thi:** `[OpenCode]`
+  - **Phạm vi file:** `metalio4plus-cp/src/activities/util/{KeyboardEntryActivity.{h,cpp},KeyboardLayoutSet.{h,cpp}}`, `metalio4plus-cp/test/telex_keyboard/`.
+  - **Hoàn thành:** Port bảng ghép vần/dấu Telex (`aa/aw/ee/oo/ow/uw/dd` + `s/f/r/x/j/z`, quy tắc đặt dấu tiếng Việt, nút bật/tắt `TELEX`, mặc định bật khi giao diện tiếng Việt, tắt ở ô mật khẩu/URL). Host test `TelexKeyboardTest.cpp` bằng `clang++` PASS `33/33`. Build tổng hợp `metalio_eink4_plus` (`M4P-09 + M4P-10` trên `pioarduino 61.04.00`) **PASS** (RAM `40.4%` / 132,444 B, Flash `83.2%` / 5,452,140 B).

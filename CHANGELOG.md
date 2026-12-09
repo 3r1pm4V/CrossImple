@@ -2,6 +2,7 @@
 
 ### Đã thêm (Added)
 - **Màn hình ngủ Ảnh ghép bìa sách**: Ghép các bìa sách đã lưu, làm nổi bật bìa sách đang đọc và hiển thị tiến độ đọc.
+- **Hiển thị tốc độ đọc (WPM) trên Theme Desktop**: Bổ sung chỉ số từ/phút (`STR_STATS_WORDS_PER_MIN`) vào thẻ thống kê bên trái trên màn hình chính Desktop.
 
 ### Đã sửa (Fixed)
 - **Menu EPUB và Ảnh ghép bìa sách**: Nút Back không còn điều chỉnh giá trị trong menu. Khi dựng ảnh ghép, mỗi bìa chỉ được đọc và lấy mẫu một lần, và tiêu đề được ẩn nếu không đủ chỗ.

@@ -60,6 +60,7 @@ Toàn bộ lịch sử thay đổi chi tiết qua từng phiên bản (`v0.34`, 
 | **Xteink X4 Classic** | ESP32-S3R8 (Xtensa Dual-Core, 8MB PSRAM) | 4.2" E-Ink (800x480, ~220 PPI) | Phím cứng (2 phím cạnh + 4 phím trước) | `crossimple_x4-classic_v0.34.bin` |
 | **Xteink X4 Pro** | ESP32-S3R8 (Xtensa Dual-Core, 8MB PSRAM) | 4.2" E-Ink (800x480, ~220 PPI) + Đèn nền Warm/Cool | Cảm ứng (Capacitive Touch) + Home cảm ứng | `crossimple_x4-pro_v0.34.bin` |
 | **Metalio 4** | ESP32-S3R8 (Xtensa Dual-Core, 8MB PSRAM) | 4.2" E-Ink (800x480, ~220 PPI) + Đèn nền Warm/Cool | Cảm ứng + Phím Pill + Phím AI + Haptics + Audio/BT | `crossimple_metalio-eink4_v0.34.bin` |
+| **Metalio 4 Plus** *(nhánh `metalio4plus-crosspoint`)* | ESP32-S31 (Dual-Core RISC-V, 16MB PSRAM) | 4.7" E-Ink (1216x684) + Đèn nền | Cảm ứng + Phím Home + Âm lượng + Shortcut + Audio/BT | `CrossImple-2.1.0-metalio_eink4_plus.bin` |
 
 ---
 
