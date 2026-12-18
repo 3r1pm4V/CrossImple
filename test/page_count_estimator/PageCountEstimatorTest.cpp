@@ -50,3 +50,12 @@ TEST(PageCountEstimator, UnknownGroupedItemsKeepOnePageMinimum) {
   const uint64_t minimum = static_cast<uint64_t>(unknownItems) * PageCountEstimator::kUnitsPerPage;
   EXPECT_EQ(std::max(projected, minimum), minimum);
 }
+
+TEST(PageCountEstimator, ScaleUnitsByBytesHandlesSmallerAndLargerTargets) {
+  constexpr uint64_t knownUnits = 20 * PageCountEstimator::kUnitsPerPage;
+  // 20 pages in 100 KB -> 10 KB unknown sibling should scale down to 2 pages, not clamp to 20.
+  EXPECT_EQ(PageCountEstimator::scaleUnitsByBytes(knownUnits, 10000, 100000), 2 * PageCountEstimator::kUnitsPerPage);
+  EXPECT_EQ(PageCountEstimator::scaleUnitsByBytes(knownUnits, 200000, 100000), 40 * PageCountEstimator::kUnitsPerPage);
+  EXPECT_EQ(PageCountEstimator::scaleUnitsByBytes(knownUnits, 0, 100000), 0U);
+  EXPECT_EQ(PageCountEstimator::scaleUnitsByBytes(knownUnits, 10000, 0), 0U);
+}

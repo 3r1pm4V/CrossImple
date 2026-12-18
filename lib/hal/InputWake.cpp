@@ -7,6 +7,7 @@
 #include <BoardConfig.h>
 #include <Logging.h>
 #include <driver/gpio.h>
+#include <esp_sleep.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -224,6 +225,46 @@ bool InputWake::wait(const uint32_t timeoutMs, InputManager& input) {
   } while (true);
 }
 
+bool InputWake::tryLightSleep(const uint32_t timeoutMs, bool& inputWake) {
+#if FREEINK_DEVICE_X4CLASSIC
+  if (timeoutMs && captureEnabled && wakePins != 0 && !hasPendingButtons()) {
+    // Switch the active-low buttons from edge interrupts to level wake for
+    // this slice. Restore the capture ISR configuration even on sleep rejection.
+    uint64_t configured = 0;
+    bool ready = true;
+    for (uint8_t pin = 0; pin < GPIO_NUM_MAX && ready; ++pin) {
+      const uint64_t bit = uint64_t{1} << pin;
+      if (!(wakePins & bit)) continue;
+      const auto gpio = static_cast<gpio_num_t>(pin);
+      if (gpio_get_level(gpio) == 0 || gpio_intr_disable(gpio) != ESP_OK) {
+        ready = false;
+        break;
+      }
+      configured |= bit;
+      ready = gpio_wakeup_enable(gpio, GPIO_INTR_LOW_LEVEL) == ESP_OK;
+    }
+    const bool gpioArmed = ready && esp_sleep_enable_gpio_wakeup() == ESP_OK;
+    const bool timerArmed = gpioArmed && esp_sleep_enable_timer_wakeup(timeoutMs * 1000ULL) == ESP_OK;
+    const bool slept = timerArmed && !hasPendingButtons() && esp_light_sleep_start() == ESP_OK;
+    const bool buttonWake = slept && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO;
+    if (timerArmed) esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+    if (gpioArmed) esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+    for (uint8_t pin = 0; pin < GPIO_NUM_MAX; ++pin) {
+      if (!(configured & (uint64_t{1} << pin))) continue;
+      const auto gpio = static_cast<gpio_num_t>(pin);
+      gpio_wakeup_disable(gpio);
+      gpio_set_intr_type(gpio, GPIO_INTR_ANYEDGE);
+      gpio_intr_enable(gpio);
+    }
+    // A press during the switch to level wake may have missed the edge ISR.
+    if (configured && (!slept || buttonWake)) xSemaphoreGive(sampleSignal);
+    inputWake = buttonWake || hasPendingButtons();
+    return slept;
+  }
+#endif
+  return false;
+}
+
 bool InputWake::startCapture() {
   if (captureEnabled) return true;
   if (captureTask || !wakeSignal || !sampleSignal) return false;
@@ -312,6 +353,7 @@ bool InputWake::wait(const uint32_t timeoutMs, InputManager&) {
   return false;
 }
 bool InputWake::startCapture() { return false; }
+bool InputWake::tryLightSleep(uint32_t, bool&) { return false; }
 void InputWake::stopCapture() {}
 bool InputWake::capturing() { return false; }
 bool InputWake::hasPendingButtons() { return false; }

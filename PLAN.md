@@ -53,21 +53,26 @@ flowchart LR
 - [x] (Codex) **Sửa nút Back trong menu EPUB và tối ưu lấy mẫu bìa ảnh ghép**
   - Đã sửa `EpubReaderDrawerActivity.cpp`, `SleepCollage.cpp`, `SleepActivity.cpp` và `CHANGELOG.md`. Build `x4-classic` và `default` đều thành công.
 
-- [ ] **TASK-01: Chạy static analysis (`pio check`) và kiểm tra build simulator**
+- [x] (Antigravity) **TASK-01: Chạy static analysis (`pio check`) và kiểm tra build simulator**
   - **Gợi ý thực thi:** `[Codex]`
   - **Phạm vi file:** Chỉ đọc toàn repo; nếu có cảnh báo nhỏ liên quan đến scope hiện tại thì chỉ sửa sau khi báo cáo hoặc mở task riêng. Không sửa `src/audio/` hay `freeink-sdk/`.
   - **Mô tả chi tiết:** Chạy `pio check -e default --fail-on-defect low --fail-on-defect medium --fail-on-defect high` và `pio run -e simulator` (nếu môi trường có SDL2) để xác nhận không có regression hoặc cảnh báo tĩnh trên các target không phải Metalio-4.
   - **Tiêu chí hoàn thành (Acceptance Criteria):**
     - `pio check -e default ...` thoát mã `0` hoặc liệt kê rõ các defect (nếu có) kèm file/line.
     - Xác nhận `simulator` (hoặc ghi nhận rõ nếu thiếu thư viện host SDL2) không kéo `vtts`, `sonic`, `src/audio/`.
+  - **Hoàn thành:**
+    - `pio check -e default --fail-on-defect low --fail-on-defect medium --fail-on-defect high`: **0 HIGH, 0 MEDIUM, 25 LOW** (`low:style`): `src/BookmarkStore.cpp:663,673,684,697`, `src/activities/reader/EpubGrayscale.cpp:82`, `lib/MemoryBudget/MemoryBudget.h:76,77`, `src/components/CustomCoverResolver.cpp:57`, `src/util/ReaderStatusBarConfig.h:270,277,283,287` (12 hits), `src/network/AssetDownloadService.cpp:490`, `src/network/HttpDownloader.cpp:225`, `src/platform/ImuQmi8658.cpp:64,74,121`.
+    - `pio run -e simulator`: fail do host Windows thiếu `sdl2-config`; đã xác nhận `platformio.ini` (`[simulator-base]`) loại trừ `-<audio/>`, `-<activities/settings/MetalioBtAudioActivity.cpp>` và `lib_ignore` có `vtts, sonic`.
+    - Build kiểm chứng thêm: `x4-classic` PASS (RAM 35.9%, Flash 83.8%), `default` PASS (RAM 20.9%, Flash 89.6%), `metalio-eink4` PASS (RAM 37.3%, Flash 88.2%).
 
-- [ ] **TASK-02: Bổ sung host unit test cho `EpubReaderMenuModel` (Metalio vs Non-Metalio)**
+- [x] (Antigravity) **TASK-02: Bổ sung host unit test cho `EpubReaderMenuModel` (Metalio vs Non-Metalio)**
   - **Gợi ý thực thi:** `[Codex]`
   - **Phạm vi file:** `test/reader_drawer_menu/` (tạo mới test host độc lập), đọc `src/activities/reader/EpubReaderMenuModel.h`.
   - **Mô tả chi tiết:** Viết test nhỏ kiểm tra `makeReaderDrawerCatalog(...)` ở cả hai chế độ `FREEINK_DEVICE_METALIO_EINK4=0` và `FREEINK_DEVICE_METALIO_EINK4=1`, xác nhận số lượng item trong `ReaderDrawerTab::Location` không vượt quá dung lượng `ReaderDrawerTabCatalog::items` (13) và các target thường không có `Mp3Player` / `ReadAloud*`.
   - **Tiêu chí hoàn thành (Acceptance Criteria):**
     - Test biên dịch và pass trên host bằng `clang++`.
     - Không thay đổi logic runtime trong `src/`.
+  - **Hoàn thành:** Tạo `test/reader_drawer_menu/EpubReaderMenuModelTest.cpp`, biên dịch bằng `clang++ -std=c++17 -Wall -Wextra` và PASS cả hai cấu hình `FREEINK_DEVICE_METALIO_EINK4=0` và `FREEINK_DEVICE_METALIO_EINK4=1`.
 
 ### Phase 2: Chuẩn hóa Submodule & Git Hygiene (Chỉ thực hiện khi có lệnh commit từ người dùng)
 

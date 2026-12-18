@@ -156,7 +156,7 @@ class ActivityManager {
   void goToCalibreWireless(const std::string& returnBookPath = {});
   void goToJoinNetworkFileTransfer(const std::string& returnBookPath = {});
   void goToHotspotFileTransfer(const std::string& returnBookPath = {});
-  void goToUsbDrive();
+  void goToUsbDrive(const std::string& returnBookPath = {});
   bool resumeFileTransferFromNetworkBoot(uint32_t payload);
 
   void goToSettings(bool dismissOnUpSwipe = false, bool openLanguageDownloads = false,

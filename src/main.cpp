@@ -1213,7 +1213,15 @@ void enterDeepSleep(bool fromTimeout) {
   // Consolidated persistence and cleanup before shutting down storage.
   // Refreshes are synchronous; display.deepSleep() also finishes pending
   // display work and power-off, so an extra settle delay serves no purpose.
-  if (isQuickResumeSleep || BoardConfig::isX4Classic()) {
+  const bool sleepMayBeGrayscale =
+      !isQuickResumeSleep &&
+      (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::OVERLAY ||
+       SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_OVERLAY ||
+       (SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::FOUR_LEVEL_GRAYSCALE &&
+        (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::CUSTOM ||
+         SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER ||
+         SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_CUSTOM)));
+  if (isQuickResumeSleep || (BoardConfig::isX4Classic() && !sleepMayBeGrayscale && !renderer.isDisplayInverted())) {
     saveSleepFrameBuffer();
   } else if (Storage.exists(SLEEP_FRAME_FILE)) {
     // A stale Quick Resume frame must not replace the selected sleep screen during wake.
@@ -1227,6 +1235,18 @@ void enterDeepSleep(bool fromTimeout) {
   // Last chance to sample: startDeepSleep() cuts the SD rail on X3, so nothing
   // can be written again until the next wake.
   BatteryDiagnosticLog::record(BatteryDiagnosticLog::Event::Sleep, BoardConfig::ACTIVE.name);
+#ifdef CROSSINK_SD_LOG_FILE
+  if (Storage.ready() && pendingSdLogBytes() > 0) {
+    HalFile logFile = Storage.open("/x4-debug-log.txt", O_WRONLY | O_CREAT | O_APPEND);
+    if (logFile) {
+      char chunk[512];
+      while (const size_t n = drainSdLogBuffer(chunk, sizeof(chunk))) {
+        logFile.write(reinterpret_cast<const uint8_t*>(chunk), n);
+      }
+      logFile.close();
+    }
+  }
+#endif
 
   // All sleep-time file writes are complete.
   libraryScanSleepToken.save(!library::libraryIndexNeedsRefresh());
@@ -1419,6 +1439,9 @@ void setup() {
   }
 #endif
 
+  // Start async panel init right after wake verification so it overlaps I2C and SDMMC mount.
+  display.startBegin();
+
 #ifndef SIMULATOR
   // X4 Pro and X4 Classic both map Up to the GPIO0 boot strap. Use Down for
   // recovery so holding the recovery chord cannot strand either S3 board in a
@@ -1495,7 +1518,6 @@ void setup() {
     return;
   }
   logBootHeap("storage ready");
-  display.startBegin();
 
   HalSystem::checkPanic();
 
@@ -1776,7 +1798,7 @@ void setup() {
       activityManager.goToFileBrowser(APP_STATE.pendingOverlayResume.fileBrowserPath);
     }
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_READER &&
-             !APP_STATE.openEpubPath.empty()) {
+             !APP_STATE.openEpubPath.empty() && Storage.exists(APP_STATE.openEpubPath.c_str())) {
     const bool allowFastRefresh = BoardConfig::isMetalioEInk4() && !cleanImageBaseOnEntry;
     activityManager.goToReader(APP_STATE.openEpubPath, false, allowFastRefresh, cleanImageBaseOnEntry, false,
                                /*skipXLocations=*/true);
@@ -1835,6 +1857,35 @@ void setup() {
 #endif
   allowSleepAt = millis() + 2000;
 }
+
+#if FREEINK_DEVICE_X4CLASSIC && !defined(SIMULATOR)
+constexpr unsigned long X4_CLASSIC_LIGHT_SLEEP_IDLE_MS = 15000;
+constexpr unsigned long X4_CLASSIC_PANEL_POWER_OFF_IDLE_MS = 10000;
+
+static void waitForX4ClassicIdleInput(const uint32_t timeoutMs, const unsigned long idleMs,
+                                       const bool forceImmediateSleep = false) {
+  {
+    // Keep the panel and SPI bus quiescent for the entire light-sleep slice.
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock() && !activityManager.skipLoopDelay() && !activityManager.preventAutoSleep() &&
+        !pageturner::holdsCpu.load() && !gpio.hasPendingButtonInput()) {
+      if (forceImmediateSleep || idleMs >= X4_CLASSIC_PANEL_POWER_OFF_IDLE_MS) {
+        display.powerOffBetweenFrames();
+      }
+      powerManager.setPowerSaving(true);
+      const auto ble = bleturner::status();
+      bool inputWake = false;
+      if ((forceImmediateSleep || idleMs >= X4_CLASSIC_LIGHT_SLEEP_IDLE_MS) && !ble.running && !ble.starting &&
+          !ble.stopping && !ble.scanning && !ble.connecting && !ble.connected && WiFi.getMode() == WIFI_MODE_NULL &&
+          !gpio.isUsbConnected() && gpio.tryLightSleepForInput(timeoutMs, inputWake)) {
+        if (inputWake) powerManager.setPowerSaving(false);
+        return;
+      }
+    }
+  }
+  if (gpio.waitForInput(timeoutMs)) powerManager.setPowerSaving(false);
+}
+#endif
 
 void loop() {
   markWatchdogMainLoopTick();
@@ -2100,6 +2151,10 @@ void loop() {
       lastActivityTime = now;
     }
     mappedInputManager.clearInjectedReleases();
+#if FREEINK_DEVICE_X4CLASSIC && !defined(SIMULATOR)
+    halTiltSensor.update(CrossPointTiltPageTurn::TILT_OFF, SETTINGS.tiltPageTurnDirection, SETTINGS.orientation, false);
+    waitForX4ClassicIdleInput(50, now - lastActivityTime, true);
+#endif
     return;
   }
 
@@ -2235,7 +2290,22 @@ void loop() {
     yield();                             // Give FreeRTOS a chance to run tasks, but return immediately
   } else {
     if (now - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS) {
+#ifdef CROSSINK_SD_LOG_FILE
+      if (Storage.ready() && pendingSdLogBytes() > 0) {
+        HalFile logFile = Storage.open("/x4-debug-log.txt", O_WRONLY | O_CREAT | O_APPEND);
+        if (logFile) {
+          char chunk[512];
+          while (const size_t n = drainSdLogBuffer(chunk, sizeof(chunk))) {
+            logFile.write(reinterpret_cast<const uint8_t*>(chunk), n);
+          }
+          logFile.close();
+        }
+      }
+#endif
       // If we've been inactive for a while, increase the delay to save power
+#if FREEINK_DEVICE_X4CLASSIC && !defined(SIMULATOR)
+      waitForX4ClassicIdleInput(50, now - lastActivityTime);
+#else
       if (!pageturner::holdsCpu.load()) {
         powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
       }
@@ -2243,6 +2313,7 @@ void loop() {
       waitForInput(now - lastActivityTime >= 3000 ? 100 : 50);
 #else
       waitForInput(50);
+#endif
 #endif
     } else {
       // Short delay to prevent tight loop while still being responsive

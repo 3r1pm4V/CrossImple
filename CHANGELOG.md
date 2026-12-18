@@ -1,3 +1,19 @@
+## Chưa phát hành (Unreleased)
+
+### Đã thêm (Added)
+- **Theme Editorial (`EditorialTheme`)**: Giao diện trang chủ và màn hình ngủ phong cách tạp chí với ảnh bìa lớn, thanh tiến độ phân đoạn, số trang/tổng số trang, thống kê đọc 7 ngày và thanh điều hướng dưới màn hình (hỗ trợ cả xoay dọc và xoay ngang).
+- **Bản đo X4 Classic**: Bản build `x4-classic-sd-profile` ghi thời gian mở và lật trang EPUB, chuẩn bị ảnh và trạng thái cache vào `/x4-reader-profile.csv` trên thẻ SD.
+- **X4 Classic**: Giữ nút trái hoặc phải dưới màn hình để xem trang đích, rồi thả để nhảy. Nút Back quay lại vị trí trước khi mở chú thích.
+- **USB Drive trên X4 Classic**: Hiện mức pin và trạng thái sạc, rồi mở lại sách đang đọc sau khi thoát USB Drive.
+- **Tắt làm mới định kỳ trên X4 Classic (`Off` / `REFRESH_NEVER`)**: Mở tùy chọn `Off` cho tần suất làm mới trang trên X4 Classic để đọc chữ `FAST_REFRESH` liên tục, chỉ dọn bóng ma khi vào/rời trang ảnh (XTC/XTCH vẫn giữ chu kỳ dọn 15 trang).
+
+### Đã cải thiện (Improved)
+- Khi đọc EPUB, máy vẽ hai lớp chữ xám trong một lượt nếu đủ PSRAM và dùng chung bộ đệm đọc glyph theo lô. Danh mục cài đặt được giải phóng sau khi dùng, còn danh mục font tải về được đọc theo từng họ font.
+- **Pin trên X4 Classic**: Khóa nhanh giảm xung CPU và đưa cảm biến nghiêng về chế độ chờ. Khi rảnh, máy có thể ngủ nhẹ và thức dậy bằng phím. Mạch analog của màn hình tắt giữa các lượt đọc sau một khoảng nghỉ.
+- **Dàn trang EPUB trên X4 Classic**: Dùng PSRAM cho HTML của chương và gom các lượt ghi bộ đệm trang. Chuẩn bị thêm trang lúc rảnh và nhường khi người đọc bấm nút.
+- **Màn hình ngủ Ảnh ghép bìa sách (`SleepCollage`)**: Chuyển nền từ xoắn ốc đều sang đống sách xếp chồng ngẫu nhiên 3 lớp có tăng dần tương phản, xoay nhẹ bìa sách đang đọc nằm trên cùng kèm cạnh trang sách và bóng đổ, đồng thời bỏ thẻ thông tin chữ ở đáy màn hình.
+- **Port tối ưu & sửa lỗi từ CrossPoint (`#4575`, `#4652`, `#4654`, `#4734`, `#4755`)**: Tăng tốc giải mã/dither/vẽ ảnh trên ESP32-S3 qua `lib/ImageOps/` (assembly `.S` cho S3, fallback C++ cho C3) trong `Bitmap`, `GfxRenderer`, `PngToBmpConverter` và `ImageBlock`; bỏ qua dòng ngoài dải khi vẽ chữ grayscale theo dải; gom đọc dòng BMP qua `RowWindow`; bỏ kiểm tra Adler32 khi giải mã ảnh bìa PNG; và dùng `WIFI_FAST_SCAN` tránh timeout trên router dual-band.
+
 ## [v0.34] - 2026-12-02
 
 ### Đã thêm (Added)

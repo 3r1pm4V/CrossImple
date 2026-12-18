@@ -18,6 +18,8 @@ struct DirectPixelWriter {
   uint8_t* fb;
   GfxRenderer::RenderMode mode;
   bool grayscale;
+  bool absolute;
+  bool ditherBw;
   int logicalRow;
   uint16_t displayWidthBytes;  // Runtime framebuffer stride (X4: 100, X3: 99)
   // Active write target: for tiled grayscale, fb is the band scratch, originY is
@@ -45,6 +47,8 @@ struct DirectPixelWriter {
     // Night Mode suppresses grayscale overlays, so its BW image must retain
     // midtones through dithering instead of leaving an unfinished silhouette.
     grayscale = imageGrayscale && !renderer.isDisplayInverted();
+    absolute = renderer.grayPlanesAreAbsolute();
+    ditherBw = (mode == GfxRenderer::BW && !grayscale);
     displayWidthBytes = renderer.getDisplayWidthBytes();
 
     const int phyW = renderer.getDisplayWidth();
@@ -107,6 +111,19 @@ struct DirectPixelWriter {
     rowPhyYBase = phyYBase + logicalY * phyYStepY;
   }
 
+  inline void bandColRange(int x, int width, int& start, int& end) const {
+    if (phyYStepX == 1) {
+      start = std::max(0, originY - phyYBase - x);
+      end = std::min(width, originY + clipRows - phyYBase - x);
+    } else if (phyYStepX == -1) {
+      start = std::max(0, phyYBase - x - (originY + clipRows) + 1);
+      end = std::min(width, phyYBase - x - originY + 1);
+    } else {
+      start = 0;
+      end = width;
+    }
+  }
+
   // Write a single 2-bit dithered pixel value to the framebuffer.
   // Must be called after beginRow() for the current row.
   // No bounds checking — caller guarantees coordinates are valid.
@@ -130,13 +147,12 @@ struct DirectPixelWriter {
         draw = true;
         break;
       case GfxRenderer::GRAYSCALE_MSB:
-        draw = (pixelValue == 1 || pixelValue == 2);
-        state = false;
+      case GfxRenderer::GRAYSCALE_LSB: {
+        const auto pixel = grayPlanePixel(pixelValue, mode == GfxRenderer::GRAYSCALE_MSB, absolute);
+        draw = pixel.write;
+        state = pixel.black;
         break;
-      case GfxRenderer::GRAYSCALE_LSB:
-        draw = (pixelValue == 1);
-        state = false;
-        break;
+      }
       default:
         return;
     }

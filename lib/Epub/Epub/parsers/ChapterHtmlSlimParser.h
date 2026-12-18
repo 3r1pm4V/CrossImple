@@ -1,6 +1,10 @@
 #pragma once
 #include <Arena.h>
+#if defined(ARDUINO_ARCH_ESP32) && !defined(SIMULATOR)
+#include <BoardConfig.h>
+#endif
 #include <HalStorage.h>
+#include <Memory.h>
 #include <UniqueCodepointSet.h>
 #include <ZipFile.h>
 #include <expat.h>
@@ -135,6 +139,11 @@ class ChapterHtmlSlimParser {
   FsFile parseFile_;
   size_t parseFileOffset_ = 0;
   size_t parseFileSize_ = 0;
+#if FREEINK_MCU_S3 && !defined(SIMULATOR)
+  HeapByteBuffer parseHtmlInPsram_;
+  bool (*cancelInputRead_)(void*) = nullptr;
+  void* cancelInputContext_ = nullptr;
+#endif
   uint32_t parseStartTime_ = 0;
 
   bool ensureInputFileOpen();
@@ -436,6 +445,12 @@ class ChapterHtmlSlimParser {
   bool parseAndBuildPages();
   void setPublisherFonts(PublisherFonts mode) { publisherFonts = mode; }
   void setDeferAdvancePrewarm(bool defer) { deferAdvancePrewarm_ = defer; }
+#if FREEINK_MCU_S3 && !defined(SIMULATOR)
+  void setInputReadCancellation(bool (*callback)(void*), void* context) {
+    cancelInputRead_ = callback;
+    cancelInputContext_ = context;
+  }
+#endif
   bool prewarmSectionAdvanceStep();
   bool beginParse();
   ParseStatus parseStep();
@@ -451,6 +466,6 @@ class ChapterHtmlSlimParser {
   // Byte progress of the in-flight parse, used to estimate a still-building section's total page
   // count (a giant single-spine book never fully lays out, so its real count is unknown). Valid
   // between beginParse() and finishParse()/abortParse().
-  size_t parseBytesConsumed() { return parseFile_ ? parseFile_.position() : parseFileOffset_; }
+  size_t parseBytesConsumed() { return parseFileOffset_; }
   size_t parseTotalBytes() { return parseFileSize_; }
 };

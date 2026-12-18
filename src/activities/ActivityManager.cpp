@@ -977,15 +977,18 @@ void ActivityManager::goToHotspotFileTransfer(const std::string& returnBookPath)
   restartToFileTransfer(NetworkMode::CREATE_HOTSPOT, returnBookPath);
 }
 
-void ActivityManager::goToUsbDrive() {
+void ActivityManager::goToUsbDrive(const std::string& returnBookPath) {
 #if CROSSINK_APP_CAP_USB_DRIVE
-  auto activity = makeUniqueNoThrow<UsbDriveActivity>(renderer, mappedInput);
+  const bool resumeReader = BoardConfig::isX4Classic() && !returnBookPath.empty() &&
+                            returnBookPath == APP_STATE.openEpubPath && Storage.exists(returnBookPath.c_str());
+  auto activity = makeUniqueNoThrow<UsbDriveActivity>(renderer, mappedInput, resumeReader);
   if (!activity) {
     LOG_ERR("ACT", "OOM: USB Drive activity");
     return;
   }
   replaceActivity(std::move(activity));
 #else
+  (void)returnBookPath;
   LOG_ERR("ACT", "USB Drive requested in a build without USB Drive capability");
 #endif
 }

@@ -6,6 +6,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <Utf8.h>
 #include <strings.h>
 
 #include <algorithm>
@@ -241,6 +242,7 @@ void FilenameFontSystem::release(GfxRenderer& renderer) {
 #if CROSSINK_SCALABLE_FONTS
   ScalableFontAccess access;
   renderer.clearFilenameFallbacks();  // unregister borrowed font pointers first
+  miniCache_.attachedToRenderer = false;
   bold_.reset();
   regular_.reset();
   regularPath_.clear();
@@ -249,6 +251,152 @@ void FilenameFontSystem::release(GfxRenderer& renderer) {
   lastError_ = FontLoadError::None;
 #endif
   invalidate();
+}
+
+#if CROSSINK_SCALABLE_FONTS
+bool FilenameFontSystem::loadMiniCacheFromSd() {
+  if (miniCache_.loadedFromDisk) return true;
+  miniCache_.loadedFromDisk = true;
+  FsFile f;
+  if (!Storage.openFileForRead("FNFONT", "/.crosspoint/cjk_cache.bin", f)) return false;
+  uint32_t magic = 0;
+  uint16_t count = 0;
+  uint32_t bmpBytes = 0;
+  if (f.read(&magic, 4) != 4 || f.read(&count, 2) != 2 || f.read(&bmpBytes, 4) != 4 || magic != 0x434A4B31U ||
+      count == 0 || count > 256 || bmpBytes > 65536) {
+    f.close();
+    return false;
+  }
+  miniCache_.codepoints.resize(count);
+  miniCache_.glyphs.resize(count);
+  miniCache_.bitmap.resize(bmpBytes);
+  const bool ok =
+      f.read(miniCache_.codepoints.data(), count * sizeof(uint32_t)) == static_cast<int>(count * sizeof(uint32_t)) &&
+      f.read(miniCache_.glyphs.data(), count * sizeof(EpdGlyph)) == static_cast<int>(count * sizeof(EpdGlyph)) &&
+      (bmpBytes == 0 || f.read(miniCache_.bitmap.data(), bmpBytes) == static_cast<int>(bmpBytes));
+  f.close();
+  if (!ok) {
+    miniCache_.codepoints.clear();
+    miniCache_.glyphs.clear();
+    miniCache_.bitmap.clear();
+    return false;
+  }
+  miniCache_.intervals.resize(count);
+  for (uint16_t i = 0; i < count; ++i) {
+    miniCache_.intervals[i] = {miniCache_.codepoints[i], miniCache_.codepoints[i], i};
+  }
+  return true;
+}
+
+void FilenameFontSystem::saveMiniCacheToSd() const {
+  if (miniCache_.codepoints.empty()) return;
+  Storage.mkdir("/.crosspoint");
+  FsFile f;
+  if (!Storage.openFileForWrite("FNFONT", "/.crosspoint/cjk_cache.bin", f)) return;
+  const uint32_t magic = 0x434A4B31U;
+  const uint16_t count = static_cast<uint16_t>(miniCache_.codepoints.size());
+  const uint32_t bmpBytes = static_cast<uint32_t>(miniCache_.bitmap.size());
+  f.write(&magic, 4);
+  f.write(&count, 2);
+  f.write(&bmpBytes, 4);
+  f.write(miniCache_.codepoints.data(), count * sizeof(uint32_t));
+  f.write(miniCache_.glyphs.data(), count * sizeof(EpdGlyph));
+  if (bmpBytes > 0) f.write(miniCache_.bitmap.data(), bmpBytes);
+  f.close();
+}
+
+bool FilenameFontSystem::attachMiniCache(GfxRenderer& renderer) {
+  if (miniCache_.codepoints.empty()) return false;
+  if (miniCache_.attachedToRenderer) return true;
+  miniCache_.fontData = EpdFontData{};
+  miniCache_.fontData.bitmap = miniCache_.bitmap.data();
+  miniCache_.fontData.glyph = miniCache_.glyphs.data();
+  miniCache_.fontData.intervals = miniCache_.intervals.data();
+  miniCache_.fontData.intervalCount = static_cast<uint32_t>(miniCache_.intervals.size());
+  miniCache_.fontData.advanceY = 20;
+  miniCache_.fontData.ascender = 16;
+  miniCache_.fontData.descender = -4;
+  miniCache_.fontData.is2Bit = false;
+  miniCache_.font = std::make_unique<EpdFont>(&miniCache_.fontData);
+  renderer.setFilenameFallback(UI_12_FONT_ID, -103, miniCache_.font.get(), nullptr);
+  miniCache_.attachedToRenderer = true;
+  return true;
+}
+#endif
+
+bool FilenameFontSystem::ensureLoadedIfHasCjk(GfxRenderer& renderer, const char* utf8Text) {
+#if CROSSINK_SCALABLE_FONTS
+  if (!utf8Text || utf8Text[0] == '\0') return false;
+  std::vector<uint32_t> needed;
+  const unsigned char* p = reinterpret_cast<const unsigned char*>(utf8Text);
+  while (*p) {
+    const uint32_t cp = utf8NextCodepoint(&p);
+    if (cp == 0) break;
+    if (cp >= 0x2E80U) {
+      if (std::find(needed.begin(), needed.end(), cp) == needed.end()) {
+        needed.push_back(cp);
+      }
+    }
+  }
+  if (needed.empty()) return false;
+  if (regular_) return true;
+
+  loadMiniCacheFromSd();
+  bool allCached = !miniCache_.codepoints.empty();
+  if (allCached) {
+    for (const uint32_t cp : needed) {
+      if (!std::binary_search(miniCache_.codepoints.begin(), miniCache_.codepoints.end(), cp)) {
+        allCached = false;
+        break;
+      }
+    }
+  }
+  if (allCached) {
+    return attachMiniCache(renderer);
+  }
+
+  if (miniCache_.attachedToRenderer) {
+    renderer.clearFilenameFallbacks();
+    miniCache_.attachedToRenderer = false;
+  }
+  if (!ensureLoaded(renderer) || !regular_) return false;
+
+  const EpdFont* f12 = regular_->atSize(12);
+  if (!f12 || !f12->data || !f12->data->dynamicGlyphHandler || !f12->data->bitmapHandler) return true;
+
+  bool added = false;
+  for (const uint32_t cp : needed) {
+    if (std::binary_search(miniCache_.codepoints.begin(), miniCache_.codepoints.end(), cp)) continue;
+    if (miniCache_.codepoints.size() >= 256) break;
+    const EpdGlyph* g = f12->data->dynamicGlyphHandler(f12->data->glyphMissCtx, cp);
+    if (!g) continue;
+    const uint8_t* bmp = f12->data->bitmapHandler(f12->data->glyphMissCtx, g);
+    if (!bmp && g->dataLength > 0) continue;
+
+    EpdGlyph copy = *g;
+    copy.dataOffset = static_cast<uint32_t>(miniCache_.bitmap.size());
+    if (g->dataLength > 0) {
+      miniCache_.bitmap.insert(miniCache_.bitmap.end(), bmp, bmp + g->dataLength);
+    }
+    const auto it = std::lower_bound(miniCache_.codepoints.begin(), miniCache_.codepoints.end(), cp);
+    const size_t pos = static_cast<size_t>(it - miniCache_.codepoints.begin());
+    miniCache_.codepoints.insert(it, cp);
+    miniCache_.glyphs.insert(miniCache_.glyphs.begin() + static_cast<std::ptrdiff_t>(pos), copy);
+    added = true;
+  }
+  if (added) {
+    miniCache_.intervals.resize(miniCache_.codepoints.size());
+    for (size_t i = 0; i < miniCache_.codepoints.size(); ++i) {
+      miniCache_.intervals[i] = {miniCache_.codepoints[i], miniCache_.codepoints[i], static_cast<uint32_t>(i)};
+    }
+    saveMiniCacheToSd();
+  }
+  return true;
+#else
+  (void)renderer;
+  (void)utf8Text;
+  return false;
+#endif
 }
 
 bool FilenameFontSystem::ensureLoaded(GfxRenderer& renderer) {

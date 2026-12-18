@@ -1156,9 +1156,10 @@ int SdCardFont::prewarm(const char* utf8Text, uint8_t styleMask, bool metadataOn
 
   // Prewarm each requested style
   int totalMissed = 0;
+  HeapByteBuffer bitmapBatch;
   for (uint8_t si = 0; si < MAX_STYLES; si++) {
     if (!(styleMask & (1 << si)) || !styles_[si].present) continue;
-    totalMissed += prewarmStyle(si, codepoints.get(), cpCount, metadataOnly, includeKerning);
+    totalMissed += prewarmStyle(si, codepoints.get(), cpCount, metadataOnly, includeKerning, bitmapBatch);
   }
 
   stats_.prewarmTotalMs = millis() - startMs;
@@ -1171,7 +1172,7 @@ int SdCardFont::failPrewarm(const int missed) {
 }
 
 int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint32_t cpCount, bool metadataOnly,
-                             const bool includeKerning) {
+                             const bool includeKerning, [[maybe_unused]] HeapByteBuffer& bitmapBatch) {
   auto& s = styles_[styleIdx];
 
   // Idle-prewarm hit: mini data persists across PrewarmScopes (resetStyleMiniData
@@ -1429,13 +1430,13 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
               [&](uint32_t a, uint32_t b) { return s.miniGlyphs[a].dataOffset < s.miniGlyphs[b].dataOffset; });
 
 #if defined(BOARD_HAS_PSRAM) || (defined(FREEINK_FB_PSRAM) && FREEINK_FB_PSRAM) || defined(CROSSINK_MEMORY_TEST)
-    // Borrow PSRAM only for this prewarm, with the usual font headroom.
-    // Missing PSRAM or a failed admission preserves the one-glyph path.
+    // Lazily share scratch across styles in this prewarm. Its contents only
+    // describe the current file, and absent PSRAM keeps the one-glyph path.
     constexpr size_t BITMAP_BATCH_BYTES = 16 * 1024;
     constexpr size_t BITMAP_BATCH_MAX_GAP = 1024;
-    const auto batch = validCount > 1 && MemoryBudget::canAllocatePsram(BITMAP_BATCH_BYTES)
-                           ? makePsramByteBufferNoThrow(BITMAP_BATCH_BYTES)
-                           : HeapByteBuffer{};
+    if (!bitmapBatch && validCount > 1 && MemoryBudget::canAllocatePsram(BITMAP_BATCH_BYTES)) {
+      bitmapBatch = makePsramByteBufferNoThrow(BITMAP_BATCH_BYTES);
+    }
     uint32_t batchStart = 0;
     uint64_t batchEnd = 0;
 #endif
@@ -1452,7 +1453,7 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
 
       uint32_t fileOff = s.bitmapFileOffset + glyph.dataOffset;
 #if defined(BOARD_HAS_PSRAM) || (defined(FREEINK_FB_PSRAM) && FREEINK_FB_PSRAM) || defined(CROSSINK_MEMORY_TEST)
-      if (batch && glyph.dataLength <= BITMAP_BATCH_BYTES) {
+      if (bitmapBatch && glyph.dataLength <= BITMAP_BATCH_BYTES) {
         const uint64_t glyphEnd = static_cast<uint64_t>(fileOff) + glyph.dataLength;
         if (fileOff < batchStart || glyphEnd > batchEnd) {
           batchStart = fileOff;
@@ -1475,7 +1476,7 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
             }
             ++seekCount;
           }
-          if (file.read(batch.get(), bytes) != static_cast<int>(bytes)) {
+          if (file.read(bitmapBatch.get(), bytes) != static_cast<int>(bytes)) {
             LOG_ERR("SDCF", "Prewarm: short bitmap batch (style %u)", styleIdx);
             file.close();
             freeStyleMiniData(s);
@@ -1483,7 +1484,7 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
           }
           lastBitmapEnd = static_cast<uint32_t>(batchEnd);
         }
-        memcpy(s.miniBitmap.get() + miniBitmapOffset, batch.get() + (fileOff - batchStart), glyph.dataLength);
+        memcpy(s.miniBitmap.get() + miniBitmapOffset, bitmapBatch.get() + (fileOff - batchStart), glyph.dataLength);
       } else
 #endif
       {

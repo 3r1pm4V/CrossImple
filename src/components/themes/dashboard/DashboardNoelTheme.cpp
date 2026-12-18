@@ -583,8 +583,8 @@ void DashboardNoelTheme::drawHeader(const GfxRenderer& renderer, Rect rect, cons
 }
 
 int footerCenterYForScreen(const GfxRenderer& renderer) {
-  const int buttonReserve = UITheme::getButtonHintsReserve(renderer);
-  const int buttonTop = renderer.getScreenHeight() - std::max(48, buttonReserve);
+  const int buttonReserve = std::max(58, UITheme::getButtonHintsReserve(renderer));
+  const int buttonTop = renderer.getScreenHeight() - buttonReserve;
   return buttonTop - 54;
 }
 

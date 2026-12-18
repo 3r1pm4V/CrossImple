@@ -518,8 +518,8 @@ uint16_t CrossPointSettings::getReadingIdleTimeThresholdSeconds() const {
 
 void CrossPointSettings::toJson(JsonDocument& doc) const {
   std::lock_guard<std::mutex> lock(_mutex);
-  for (const auto& info : getBaseSettingsList()) {
-    if (!info.key || (!info.valuePtr && !info.value16Ptr && !info.stringOffset)) continue;
+  auto visit = [&](const SettingInfo& info) {
+    if (!info.key || (!info.valuePtr && !info.value16Ptr && !info.stringOffset)) return;
     if (info.stringOffset) {
       const char* value = reinterpret_cast<const char*>(this) + info.stringOffset;
       if (info.obfuscated) {
@@ -536,7 +536,8 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
       if (isSleepScreenSetting(info)) value = sleepScreenModeToStorage(value);
       doc[info.key] = value;
     }
-  }
+  };
+  forEachBaseSetting(visit);
 
   // Images is a combined UI choice; retain the original persisted pair for compatibility.
   doc["imageRendering"] = imageRendering;
@@ -627,15 +628,15 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
   pageBackground =
       clamp(doc["pageBackground"] | static_cast<uint8_t>(PAGE_BG_NONE), PAGE_BACKGROUND_COUNT, PAGE_BG_NONE);
 
-  for (const auto& info : getBaseSettingsList()) {
-    if (!info.key || (!info.valuePtr && !info.value16Ptr && !info.stringOffset)) continue;
+  auto visit = [&](const SettingInfo& info) {
+    if (!info.key || (!info.valuePtr && !info.value16Ptr && !info.stringOffset)) return;
     if (info.stringOffset) {
       char* destination = reinterpret_cast<char*>(this) + info.stringOffset;
       if (info.stringMaxLen == 0) {
         LOG_ERR("CPS", "Misconfigured SettingInfo: stringMaxLen is 0 for key '%s'", info.key);
         destination[0] = '\0';
         needsResave = true;
-        continue;
+        return;
       }
       const std::string fieldDefault = destination;
       std::string value;
@@ -670,7 +671,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
         destination[0] = '\0';
         needsResave = true;
       }
-      continue;
+      return;
     }
 
     if (info.value16Ptr) {
@@ -680,7 +681,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
         value = std::clamp(value, info.valueRange.min, info.valueRange.max);
       }
       this->*(info.value16Ptr) = value;
-      continue;
+      return;
     }
 
     // Missing keys in older exports restore the original status font size and
@@ -714,7 +715,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
       value = sleepScreenStorageToMode(storedValue);
       if (sleepScreenModeToStorage(value) != storedValue) needsResave = true;
       this->*(info.valuePtr) = value;
-      continue;
+      return;
     }
     if (strcmp(info.key, "fontSize") == 0 && !doc["fontSize"].isNull() && value < MIN_READER_FONT_POINT_SIZE) {
       if (doc["sdFontFamilyName"].is<const char*>() && doc["sdFontFamilyName"].as<const char*>()[0] != '\0') {
@@ -735,7 +736,8 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
       value = std::clamp(value, static_cast<uint8_t>(info.valueRange.min), static_cast<uint8_t>(info.valueRange.max));
     }
     this->*(info.valuePtr) = value;
-  }
+  };
+  forEachBaseSetting(visit);
 
   if (importingCrossPoint || doc["fastPageTurn"].isNull()) {
     fastPageTurn = 1;
@@ -1343,13 +1345,18 @@ bool CrossPointSettings::loadFromBinaryFile() {
     if (++settingsRead >= fileSettingsCount) break;
     {
       // Older builds wrote uiTheme via raw readPod, so any byte (including
-      // values that were briefly assigned to themes that are not currently
-      // exposed) may be on disk. Map anything outside the active theme count
-      // to LYRA so the migration is deterministic instead of leaning on
-      // readAndValidate's no-op-on-invalid behaviour.
-      uint8_t rawTheme = LYRA;
+      // values that were assigned to removed themes) may be on disk. Map
+      // removed or out-of-range values to MINIMAL so migration is deterministic.
+      uint8_t rawTheme = MINIMAL;
       serialization::readPod(inputFile, rawTheme);
-      uiTheme = (rawTheme < UI_THEME_COUNT) ? rawTheme : static_cast<uint8_t>(LYRA);
+      const bool validTheme =
+          rawTheme == CLASSIC || rawTheme == ROUNDEDRAFF || rawTheme == MINIMAL || rawTheme == DASHBOARD ||
+          rawTheme == DESKTOP || rawTheme == EDITORIAL
+#if defined(CROSSINK_NOEL_EDITION)
+          || rawTheme == DASHBOARD_NOEL
+#endif
+          ;
+      uiTheme = validTheme ? rawTheme : static_cast<uint8_t>(MINIMAL);
     }
     if (++settingsRead >= fileSettingsCount) break;
     readAndValidate(inputFile, frontButtonBack, FRONT_BUTTON_HARDWARE_COUNT);
@@ -1529,7 +1536,11 @@ bool CrossPointSettings::verifySleepScreenMigrationContract() {
 #endif
 
 bool CrossPointSettings::isRefreshNeverAvailable() {
+#if FREEINK_DEVICE_X4CLASSIC
+  return true;
+#else
   return Frontlight.present();
+#endif
 }
 
 int CrossPointSettings::getRefreshFrequency() const {

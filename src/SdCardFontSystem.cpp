@@ -188,7 +188,6 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const bool preloadSelectedFo
 
 int SdCardFontSystem::ensureBuiltInReaderFont(GfxRenderer& renderer) {
 #if CROSSINK_SCALABLE_FONTS
-  filenameFontSystem.ensureLoaded(renderer);
   ensureScalableBuiltinFamily(renderer, SETTINGS.fontFamily == CrossPointSettings::BITTER ? 1 : 0);
 #else
   (void)renderer;
@@ -207,7 +206,6 @@ void SdCardFontSystem::persistSettingsChange() const {
 void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer) {
 #if CROSSINK_SCALABLE_FONTS
   ScalableFontAccess access;
-  filenameFontSystem.ensureLoaded(renderer);
 #endif
   // If the web server (or another task) installed/deleted fonts, re-discover.
   // Track whether we just re-discovered so we can force a reload below even
@@ -236,9 +234,9 @@ void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer) {
     return;
   }
 
-  // Fast wake path (non-PSRAM / X3): load the pre-resolved .cpfont directly from RTC RAM
+  // Fast wake path: load the pre-resolved .cpfont directly from RTC RAM
   // without scanning /fonts and /.crosspoint/fonts on SD.
-  if (!registryWasDirty && !registryLoaded_ && !psramHeapAvailable() &&
+  if (!registryWasDirty && !registryLoaded_ &&
       SETTINGS.legacySdFontSizeStep == UINT8_MAX && isRtcFontCacheValid(wantedFamily, targetPointSize)) {
     if (manager_.loadFamilyFile(rtcFontCache.filePath, wantedFamily, rtcFontCache.resolvedPointSize, renderer)) {
       loadedFontPointSize_ = targetPointSize;

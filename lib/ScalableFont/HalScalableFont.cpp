@@ -979,6 +979,9 @@ const EpdGlyph* HalScalableFont::glyph(void* ctx, uint32_t cp) {
   auto& s = *static_cast<Size*>(ctx);
   s.owner->fontDataFailure_ = false;
   const auto ligatureGlyph = cp >= 0xfb00 && cp <= 0xfb04 ? s.owner->ligatureGlyphs_[cp - 0xfb00] : 0;
+  if (!ligatureGlyph && !s.owner->font_.hasGlyph(cp)) {
+    return nullptr;
+  }
   auto& g = s.glyphs[s.cursor++ % 32];
   const int strokeSteps = strokeStepsFromEmbolden(s.owner->renderOptions_.embolden26_6);
   if (!runtime().glyphMetrics(s.owner->font_, s.owner->cacheId_, ligatureGlyph ? GlyphIdMarker | ligatureGlyph : cp,

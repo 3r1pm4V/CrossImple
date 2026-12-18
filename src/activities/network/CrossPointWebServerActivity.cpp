@@ -170,7 +170,7 @@ void CrossPointWebServerActivity::onNetworkModeSelected(const NetworkMode mode) 
   LOG_DBG("WEBACT", "Network mode selected: %s", modeName);
 
   if (mode == NetworkMode::USB_DRIVE) {
-    activityManager.goToUsbDrive();
+    activityManager.goToUsbDrive(returnBookPath);
     return;
   }
 
@@ -219,7 +219,7 @@ void CrossPointWebServerActivity::onNetworkModeSelected(const NetworkMode mode) 
         activityManager.goToHotspotFileTransfer(returnBookPath);
         break;
       case NetworkMode::USB_DRIVE:
-        activityManager.goToUsbDrive();
+        activityManager.goToUsbDrive(returnBookPath);
         break;
       case NetworkMode::OPDS_BROWSER:
       case NetworkMode::SYNC_BOOKS:

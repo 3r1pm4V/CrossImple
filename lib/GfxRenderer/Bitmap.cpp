@@ -1,7 +1,12 @@
 #include "Bitmap.h"
 
+#include <ImageOpsConfig.h>
 #include <Logging.h>
 #include <Memory.h>
+
+#if CROSSPOINT_ACCELERATED_IMAGES
+#include <ImageOps.h>
+#endif
 
 #include <algorithm>
 #include <cstdlib>
@@ -89,6 +94,8 @@ const char* Bitmap::errorToString(BmpReaderError err) {
 }
 
 BmpReaderError Bitmap::parseHeaders() {
+  rowWindow_.invalidate();  // this parse seeks the file; the window no longer matches it
+  rowWindowFailed = false;
   if (!file) return BmpReaderError::FileInvalid;
   if (!file.seek(0)) return BmpReaderError::SeekStartFailed;
 
@@ -281,6 +288,7 @@ BmpReaderError Bitmap::readAveragedRow(uint8_t* rowBuffer) const {
   if (sourceRowsRead != firstRow) {
     // Fractional footprints can share a source row. Re-read it rather than
     // retaining another row buffer or relying on the caller's scratch contents.
+    rowWindow_.invalidate();
     if (!file.seek(bfOffBits + static_cast<uint32_t>(firstRow) * rowBytes)) {
       LOG_ERR("BMP", "Failed to seek resampling row %d", firstRow);
       return BmpReaderError::SeekPixelDataFailed;
@@ -320,7 +328,24 @@ BmpReaderError Bitmap::readNextRow(uint8_t* data, uint8_t* rowBuffer) const {
     const auto result = readAveragedRow(rowBuffer);
     if (result != BmpReaderError::Ok) return result;
   } else {
-    if (file.read(rowBuffer, rowBytes) != rowBytes) return BmpReaderError::ShortReadRow;
+    const size_t rowBytesSz = static_cast<size_t>(rowBytes);
+    // ~128 rows per refill, clamped so tiny rows stay cheap and huge rows
+    // (wider than the clamp) get one row per read, no worse than unbuffered.
+    const size_t window = rowBytesSz * 128 < 8192 ? rowBytesSz * 128 : 8192;
+    const size_t cap = rowBytesSz > window ? rowBytesSz : window;
+    if (!rowWindowFailed && rowWindow_.capacity() < cap) {
+      if (!rowWindow_.allocate(cap)) {
+        LOG_ERR("BMP", "OOM: row window (%u bytes), falling back to per-row reads", static_cast<unsigned>(cap));
+        rowWindowFailed = true;
+      }
+    }
+    if (rowWindowFailed) {
+      if (file.read(rowBuffer, rowBytes) != rowBytes) return BmpReaderError::ShortReadRow;
+    } else if (!rowWindow_.serveRow(rowBuffer, rowBytesSz, [this](uint8_t* dst, size_t want) {
+                 return file.read(dst, static_cast<int>(want));
+               })) {
+      return BmpReaderError::ShortReadRow;
+    }
     ++sourceRowsRead;
   }
 
@@ -378,11 +403,29 @@ BmpReaderError Bitmap::readNextRow(uint8_t* data, uint8_t* rowBuffer) const {
     }
   };
 
-  for (int outputX = 0; outputX < outputWidth; outputX++) {
-    const uint32_t area = static_cast<uint32_t>(width) * height;
-    const uint8_t lum = resampleSums ? static_cast<uint8_t>((resampleSums[outputX] + area / 2) / area)
-                                     : pixelLuminance(rowBuffer, outputX);
-    packPixel(lum, outputX);
+#if CROSSPOINT_ACCELERATED_IMAGES
+  if (!resampleSums && outputWidth == width && (bpp == 24 || bpp == 4 || bpp == 2 || bpp == 1)) {
+    constexpr int CHUNK_PIXELS = 128;
+    alignas(16) uint8_t pixels[CHUNK_PIXELS];
+    for (int first = 0; first < width; first += CHUNK_PIXELS) {
+      const int count = std::min(CHUNK_PIXELS, width - first);
+      if (bpp == 24) {
+        imageops::bgr24ToGraySpan(rowBuffer + first * 3, pixels, count);
+        for (int i = 0; i < count; ++i) packPixel(pixels[i], first + i);
+      } else {
+        imageops::unpackIndexSpan(rowBuffer, pixels, count, static_cast<imageops::IndexDepth>(bpp), first);
+        for (int i = 0; i < count; ++i) packPixel(paletteLum[pixels[i]], first + i);
+      }
+    }
+  } else
+#endif
+  {
+    for (int outputX = 0; outputX < outputWidth; outputX++) {
+      const uint32_t area = static_cast<uint32_t>(width) * height;
+      const uint8_t lum = resampleSums ? static_cast<uint8_t>((resampleSums[outputX] + area / 2) / area)
+                                       : pixelLuminance(rowBuffer, outputX);
+      packPixel(lum, outputX);
+    }
   }
 
   if (oneBitDitherer)
@@ -400,7 +443,21 @@ BmpReaderError Bitmap::readNextRow(uint8_t* data, uint8_t* rowBuffer) const {
   return BmpReaderError::Ok;
 }
 
+BmpReaderError Bitmap::readRowGray(const int y, uint8_t* gray, uint8_t* rowBuffer) const {
+  if (y < 0 || y >= height) return BmpReaderError::SeekPixelDataFailed;
+  rowWindow_.invalidate();
+  const uint32_t fileRow = topDown ? static_cast<uint32_t>(y) : static_cast<uint32_t>(height - 1 - y);
+  if (!file.seek(bfOffBits + fileRow * rowBytes)) return BmpReaderError::SeekPixelDataFailed;
+  if (file.read(rowBuffer, rowBytes) != rowBytes) return BmpReaderError::ShortReadRow;
+
+  for (int x = 0; x < width; ++x) {
+    gray[x] = pixelLuminance(rowBuffer, x);
+  }
+  return BmpReaderError::Ok;
+}
+
 BmpReaderError Bitmap::rewindToData() const {
+  rowWindow_.invalidate();  // the seek below moves the file; drop the window first
   if (!file.seek(bfOffBits)) {
     return BmpReaderError::SeekPixelDataFailed;
   }

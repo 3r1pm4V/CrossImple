@@ -75,7 +75,7 @@ DesktopLayout computeDesktopLayout(const GfxRenderer& renderer, const Rect& rect
 
   // On non-touch devices (X3, X4 Classic, X4 Pro without touch), the bottom has a 4-button hint bar.
   // Reserve space so the continue-reading card does not overlap the button hints.
-  const int buttonReserve = out.hasTouchFooter ? 0 : std::max(40, UITheme::getButtonHintsReserve(renderer));
+  const int buttonReserve = out.hasTouchFooter ? 0 : std::max(58, UITheme::getButtonHintsReserve(renderer));
   const int contentBottom = out.hasTouchFooter ? footerY : (screenH - buttonReserve);
 
   out.touchMenuRect = Rect{rect.x + inset + contentW - 24, rect.y + 6, 24, 24};

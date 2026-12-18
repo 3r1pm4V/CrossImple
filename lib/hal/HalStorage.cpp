@@ -132,7 +132,9 @@ HalStorage::~HalStorage() = default;
 // begin() and ready() are only called from setup, no need to acquire mutex for them
 
 bool HalStorage::begin() {
+#if !FREEINK_SD_SDMMC
   HalSpiBus::Lock spiLock;
+#endif
   return SDCard.begin();
 }
 
@@ -213,11 +215,13 @@ UsbDriveState HalStorage::usbDriveState() const {
 
 class HalStorage::StorageLock {
  public:
-  StorageLock() : spiLock() { xSemaphoreTake(HalStorage::getInstance().storageMutex, portMAX_DELAY); }
+  StorageLock() { xSemaphoreTake(HalStorage::getInstance().storageMutex, portMAX_DELAY); }
   ~StorageLock() { xSemaphoreGive(HalStorage::getInstance().storageMutex); }
 
  private:
+#if !FREEINK_SD_SDMMC
   HalSpiBus::Lock spiLock;
+#endif
 };
 
 #define HAL_STORAGE_WRAPPED_CALL(method, ...) \

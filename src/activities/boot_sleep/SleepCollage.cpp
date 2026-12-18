@@ -22,14 +22,35 @@
 namespace {
 constexpr char kCacheRoot[] = "/.crosspoint";
 constexpr int kMaxCovers = 15;
-constexpr int kSwirlCount = 64;
+constexpr int kPileCount = 48;
 constexpr int kSampleWidth = 80;
 constexpr int kSampleHeight = 112;
 constexpr int kSampleStride = kSampleWidth / 4;
 constexpr int kSampleBytes = kSampleStride * kSampleHeight;
 constexpr int kMaxCoverRowBytes = 4096;
 constexpr int kFixedOne = 1024;
+constexpr float kHeroTiltRad = -0.1134f;  // ~ -6.5 degrees so the top book sits naturally on the pile
 constexpr uint8_t kDither[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+
+float halton(int index, const int base) {
+  float f = 1.0f;
+  float r = 0.0f;
+  while (index > 0) {
+    f /= static_cast<float>(base);
+    r += f * static_cast<float>(index % base);
+    index /= base;
+  }
+  return r;
+}
+
+uint32_t mixHash(uint32_t x) {
+  x ^= x >> 16;
+  x *= 0x7FEB352Du;
+  x ^= x >> 15;
+  x *= 0x846CA68Bu;
+  x ^= x >> 16;
+  return x;
+}
 
 std::string_view parentDirectory(const std::string_view path) {
   const auto slash = path.find_last_of('/');
@@ -145,6 +166,7 @@ struct CollageSlot {
   int w = 0;
   int cosQ10 = kFixedOne;
   int sinQ10 = 0;
+  uint8_t layer = 0;
 };
 
 bool insideRounded(const int u, const int v, const int w, const int h, const int radius) {
@@ -167,31 +189,35 @@ void drawTiltedCard(const GfxRenderer& renderer, const uint8_t* sample, const Co
                     const int radius) {
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight();
+  const int shadowDx = 2 + s.layer;
+  const int shadowDy = 4 + s.layer;
+  const int shadowInk = 4 + s.layer;
+  const int borderInk = 8 + s.layer * 3;
   const int absCos = std::abs(s.cosQ10);
   const int absSin = std::abs(s.sinQ10);
   const int extentX = (s.w * absCos + cardH * absSin) / (2 * kFixedOne) + 4;
   const int extentY = (cardH * absCos + s.w * absSin) / (2 * kFixedOne) + 4;
   const int left = std::max(0, s.cx - extentX);
-  const int right = std::min(width, s.cx + extentX + 4);
+  const int right = std::min(width, s.cx + extentX + shadowDx + 2);
   const int top = std::max(0, s.cy - extentY);
-  const int bottom = std::min(height, s.cy + extentY + 6);
+  const int bottom = std::min(height, s.cy + extentY + shadowDy + 2);
   if (left >= right || top >= bottom) return;
 
-  // Soft drop shadow first (offset +2, +4).
+  // Soft drop shadow first (down-right direction shared across the pile).
   for (int y = top; y < bottom; ++y) {
-    const int dy = y - (s.cy + 4);
-    int u = (left - (s.cx + 2)) * s.cosQ10 + dy * s.sinQ10 + (s.w * kFixedOne) / 2;
-    int v = -(left - (s.cx + 2)) * s.sinQ10 + dy * s.cosQ10 + (cardH * kFixedOne) / 2;
+    const int dy = y - (s.cy + shadowDy);
+    int u = (left - (s.cx + shadowDx)) * s.cosQ10 + dy * s.sinQ10 + (s.w * kFixedOne) / 2;
+    int v = -(left - (s.cx + shadowDx)) * s.sinQ10 + dy * s.cosQ10 + (cardH * kFixedOne) / 2;
     for (int x = left; x < right; ++x, u += s.cosQ10, v -= s.sinQ10) {
       const int pu = u / kFixedOne;
       const int pv = v / kFixedOne;
-      if (insideRounded(pu, pv, s.w, cardH, radius) && kDither[y & 3][x & 3] < 4) {
+      if (insideRounded(pu, pv, s.w, cardH, radius) && kDither[y & 3][x & 3] < shadowInk) {
         renderer.drawPixel(x, y, true);
       }
     }
   }
 
-  // Card body: soft washed-out 1-bit dither + subtle rounded outline.
+  // Card body: depth-graded 1-bit dither (lighter at bottom, richer near top) + crisp outline.
   for (int y = top; y < bottom; ++y) {
     if ((y & 63) == 0) resetTaskWatchdogIfSubscribed();
     const int dy = y - s.cy;
@@ -202,8 +228,9 @@ void drawTiltedCard(const GfxRenderer& renderer, const uint8_t* sample, const Co
       const int pv = v / kFixedOne;
       if (!insideRounded(pu, pv, s.w, cardH, radius)) continue;
       const auto* row = sample + (pv * kSampleHeight / cardH) * kSampleStride;
-      const int ink = onRoundedBorder(pu, pv, s.w, cardH, radius) ? 6
-                                                                   : 1 + (3 - sampleAt(row, pu * kSampleWidth / s.w)) * 3;
+      const int shade = 3 - sampleAt(row, pu * kSampleWidth / s.w);
+      const int bodyInk = s.layer == 0 ? (1 + shade * 3) : (s.layer == 1 ? shade * 4 : shade * 5);
+      const int ink = onRoundedBorder(pu, pv, s.w, cardH, radius) ? borderInk : bodyInk;
       renderer.drawPixel(x, y, kDither[y & 3][x & 3] < ink);
     }
   }
@@ -221,7 +248,7 @@ bool drawCachedBackground(const GfxRenderer& renderer, const std::string& path) 
 
 namespace SleepCollage {
 void drawBackground(const GfxRenderer& renderer, const uint16_t libraryBookCount) {
-  const auto path = std::string(kCacheRoot) + "/sleep_collage_v3_" + std::to_string(renderer.getScreenWidth()) + "x" +
+  const auto path = std::string(kCacheRoot) + "/sleep_collage_v4_" + std::to_string(renderer.getScreenWidth()) + "x" +
                     std::to_string(renderer.getScreenHeight()) + ".bmp";
   const auto countPath = path + ".count";
   const uint16_t counts[] = {libraryBookCount, static_cast<uint16_t>(RECENT_BOOKS.getCount())};
@@ -257,8 +284,8 @@ void drawBackground(const GfxRenderer& renderer, const uint16_t libraryBookCount
 
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight();
-  const int cardH = height * 24 / 100;
-  const int radius = std::max(5, width * 10 / 684);
+  const int cardH = height * 26 / 100;
+  const int radius = std::max(2, width * 4 / 684);
 
   int cardW[kMaxCovers]{};
   int validCount = 0;
@@ -272,23 +299,50 @@ void drawBackground(const GfxRenderer& renderer, const uint16_t libraryBookCount
   covers.reset();
   if (validCount == 0) return;
 
-  // Build 64-card spiral/vortex placements (outer-to-inner) around center (width/2, height*43/100).
-  const int swirlCenterX = width / 2;
-  const int swirlCenterY = height * 43 / 100;
-  const int minRadius = std::min(width, height) * 14 / 100;
-  const int maxRadius = std::max(width, height) * 72 / 100;
-  for (int i = 0; i < kSwirlCount; ++i) {
+  // Build an organic, staggered book pile back-to-front across 3 depth layers:
+  // layer 0 (0..29): full-screen scattered base; layer 1 (30..43): central mound;
+  // layer 2 (44..47): 4 books directly beneath the top book with corners/spines peeking out.
+  static constexpr int kBaseLayerEnd = 30;
+  static constexpr int kMidLayerEnd = 44;
+  static constexpr int8_t kUnderOffsets[4][3] = {{-16, -12, -22}, {17, -10, 19}, {-14, 13, 24}, {16, 12, -18}};
+  for (int i = 0; i < kPileCount; ++i) {
     resetTaskWatchdogIfSubscribed();
-    // Draw outer cards first (i=0) so inner swirl cards overlap naturally.
-    // sqrt(t) keeps area density uniform out to the screen corners.
-    const float t = static_cast<float>(kSwirlCount - 1 - i) / static_cast<float>(kSwirlCount - 1);
-    const float r = minRadius + (maxRadius - minRadius) * std::sqrt(t);
-    const float theta = i * 2.399963f;  // Golden-angle spiral (~137.5 deg) for even coverage
-    const float phi = theta + 1.570796f + ((i % 3) - 1) * 0.14f;
-    const int coverIdx = i % validCount;
-    const CollageSlot slot{swirlCenterX + static_cast<int>(r * std::cos(theta)),
-                           swirlCenterY + static_cast<int>(r * std::sin(theta)), cardW[coverIdx],
-                           static_cast<int>(std::cos(phi) * kFixedOne), static_cast<int>(std::sin(phi) * kFixedOne)};
+    const uint32_t h = mixHash(static_cast<uint32_t>(i + 1) * 0x9E3779B9u);
+    const int coverIdx = (i + static_cast<int>(h % static_cast<uint32_t>(validCount))) % validCount;
+    int cx = 0;
+    int cy = 0;
+    float angleRad = 0.0f;
+    uint8_t layer = 0;
+    if (i < kBaseLayerEnd) {
+      const float hx = halton(i + 1, 2);
+      const float hy = halton(i + 1, 3);
+      cx = static_cast<int>((-0.04f + hx * 1.08f) * width);
+      cy = static_cast<int>((-0.04f + hy * 1.08f) * height);
+      const int deg = static_cast<int>((h >> 8) % 65) - 32;  // [-32, +32] deg
+      angleRad = static_cast<float>(deg) * 0.01745329f;
+      layer = 0;
+    } else if (i < kMidLayerEnd) {
+      const int idx = i - kBaseLayerEnd + 1;
+      const float hx = halton(idx * 3 + 5, 2);
+      const float hy = halton(idx * 3 + 5, 3);
+      cx = static_cast<int>((0.16f + hx * 0.68f) * width);
+      cy = static_cast<int>((0.14f + hy * 0.72f) * height);
+      const int deg = static_cast<int>((h >> 8) % 57) - 28;  // [-28, +28] deg
+      angleRad = static_cast<float>(deg) * 0.01745329f;
+      layer = 1;
+    } else {
+      const int u = i - kMidLayerEnd;
+      cx = width / 2 + (width * kUnderOffsets[u][0]) / 100;
+      cy = height / 2 + (height * kUnderOffsets[u][1]) / 100;
+      angleRad = static_cast<float>(kUnderOffsets[u][2]) * 0.01745329f;
+      layer = 2;
+    }
+    const CollageSlot slot{cx,
+                           cy,
+                           cardW[coverIdx],
+                           static_cast<int>(std::cos(angleRad) * kFixedOne),
+                           static_cast<int>(std::sin(angleRad) * kFixedOne),
+                           layer};
     drawTiltedCard(renderer, samples.get() + coverIdx * kSampleBytes, slot, cardH, radius);
   }
   samples.reset();
@@ -356,21 +410,31 @@ bool drawHero(const GfxRenderer& renderer, const std::string& coverPath, const i
   std::fill_n(errCurr.get(), width + 2, 0);
   std::fill_n(errNext.get(), width + 2, 0);
 
-  // Thin white card mat + crisp 1px frame + subtle 2px shadow around the active book cover.
-  renderer.fillRect(x - 2, y - 2, width + 8, height + 8, true);
-  renderer.fillRect(x - 4, y - 4, width + 8, height + 8, false);
-  renderer.drawRect(x - 4, y - 4, width + 8, height + 8, 1, true);
-  renderer.drawRect(x - 1, y - 1, width + 2, height + 2);
+  const int heroStride = (width + 7) / 8;
+  auto heroBuf = makeUniqueNoThrow<uint8_t[]>(heroStride * height);
+  if (heroBuf) {
+    std::fill_n(heroBuf.get(), heroStride * height, 0);
+  } else {
+    // Low-RAM fallback (e.g. constrained C3): draw upright without a white mat.
+    renderer.fillRect(x, y, width, height, false);
+    renderer.drawRect(x, y, width, height, 1, true);
+  }
 
   // Box-average source pixels per target pixel so downscaled 1-bit/2-bit covers
   // preserve brightness instead of OR-ing dark pixels into solid black.
   const auto emitRow = [&](const int ty) {
-    const int screenY = y + (bitmap.isTopDown() ? ty : height - 1 - ty);
+    const int localY = bitmap.isTopDown() ? ty : height - 1 - ty;
+    const int screenY = y + localY;
+    uint8_t* dstRow = heroBuf ? heroBuf.get() + localY * heroStride : nullptr;
     for (int dx = 0; dx < width; ++dx) {
       const int c = cnt[dx] > 0 ? cnt[dx] : 1;
       const int lum = std::clamp(static_cast<int>((sum[dx] * 255U) / (c * 3U)) + errCurr[dx + 1], 0, 255);
       const bool black = lum < 128;
-      if (black) renderer.drawPixel(x + dx, screenY, true);
+      if (dstRow) {
+        if (black) dstRow[dx >> 3] |= static_cast<uint8_t>(0x80u >> (dx & 7));
+      } else if (black) {
+        renderer.drawPixel(x + dx, screenY, true);
+      }
       const int err = lum - (black ? 0 : 255);
       errCurr[dx + 2] += static_cast<int16_t>((err * 7) / 16);
       errNext[dx] += static_cast<int16_t>((err * 3) / 16);
@@ -403,6 +467,67 @@ bool drawHero(const GfxRenderer& renderer, const std::string& coverPath, const i
   }
   emitRow(activeTy);
   file.close();
+
+  if (!heroBuf) return true;
+
+  // Blit the top book tilted onto the pile: drop shadow -> thin page edge -> opaque cover.
+  const int screenW = renderer.getScreenWidth();
+  const int screenH = renderer.getScreenHeight();
+  const int cosQ10 = static_cast<int>(std::cos(kHeroTiltRad) * kFixedOne);
+  const int sinQ10 = static_cast<int>(std::sin(kHeroTiltRad) * kFixedOne);
+  const int absCos = std::abs(cosQ10);
+  const int absSin = std::abs(sinQ10);
+  const int extentX = (width * absCos + height * absSin) / (2 * kFixedOne) + 4;
+  const int extentY = (height * absCos + width * absSin) / (2 * kFixedOne) + 4;
+  const int left = std::max(0, centerX - extentX);
+  const int right = std::min(screenW, centerX + extentX + 10);
+  const int top = std::max(0, centerY - extentY);
+  const int bottom = std::min(screenH, centerY + extentY + 12);
+  const int radius = std::max(2, screenW * 4 / 684);
+
+  // 1) Drop shadow onto the pile underneath (+6, +8).
+  for (int py = top; py < bottom; ++py) {
+    if ((py & 63) == 0) resetTaskWatchdogIfSubscribed();
+    const int dy = py - (centerY + 8);
+    int u = (left - (centerX + 6)) * cosQ10 + dy * sinQ10 + (width * kFixedOne) / 2;
+    int v = -(left - (centerX + 6)) * sinQ10 + dy * cosQ10 + (height * kFixedOne) / 2;
+    for (int px = left; px < right; ++px, u += cosQ10, v -= sinQ10) {
+      if (insideRounded(u / kFixedOne, v / kFixedOne, width, height, radius) && kDither[py & 3][px & 3] < 8) {
+        renderer.drawPixel(px, py, true);
+      }
+    }
+  }
+
+  // 2) Thin page-edge block (+3, +3) so the top book has physical thickness.
+  for (int py = top; py < bottom; ++py) {
+    if ((py & 63) == 0) resetTaskWatchdogIfSubscribed();
+    const int dy = py - (centerY + 3);
+    int u = (left - (centerX + 3)) * cosQ10 + dy * sinQ10 + (width * kFixedOne) / 2;
+    int v = -(left - (centerX + 3)) * sinQ10 + dy * cosQ10 + (height * kFixedOne) / 2;
+    for (int px = left; px < right; ++px, u += cosQ10, v -= sinQ10) {
+      const int pu = u / kFixedOne;
+      const int pv = v / kFixedOne;
+      if (insideRounded(pu, pv, width, height, radius)) {
+        renderer.drawPixel(px, py, onRoundedBorder(pu, pv, width, height, radius));
+      }
+    }
+  }
+
+  // 3) Opaque tilted cover on top of the pile with crisp 1px outer border.
+  for (int py = top; py < bottom; ++py) {
+    if ((py & 63) == 0) resetTaskWatchdogIfSubscribed();
+    const int dy = py - centerY;
+    int u = (left - centerX) * cosQ10 + dy * sinQ10 + (width * kFixedOne) / 2;
+    int v = -(left - centerX) * sinQ10 + dy * cosQ10 + (height * kFixedOne) / 2;
+    for (int px = left; px < right; ++px, u += cosQ10, v -= sinQ10) {
+      const int pu = u / kFixedOne;
+      const int pv = v / kFixedOne;
+      if (!insideRounded(pu, pv, width, height, radius)) continue;
+      const bool black = onRoundedBorder(pu, pv, width, height, radius) ||
+                         ((heroBuf[pv * heroStride + (pu >> 3)] & (0x80u >> (pu & 7))) != 0);
+      renderer.drawPixel(px, py, black);
+    }
+  }
   return true;
 }
 }  // namespace SleepCollage

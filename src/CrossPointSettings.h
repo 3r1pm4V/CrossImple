@@ -393,10 +393,11 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     DESKTOP = 8,
 #if defined(CROSSINK_NOEL_EDITION)
     DASHBOARD_NOEL = 9,
-    UI_THEME_COUNT = 10
-#else
-    UI_THEME_COUNT = 9
 #endif
+    EDITORIAL = 10,
+    LIBRARY_CARD = 11,
+    AFTERNOON_SUN = 12,
+    UI_THEME_COUNT = 13
   };
   enum RECENT_BOOKS_VIEW { RECENT_BOOKS_LIST = 0, RECENT_BOOKS_GRID = 1, RECENT_BOOKS_VIEW_COUNT };
 
@@ -659,7 +660,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
 #if defined(CROSSINK_NOEL_EDITION)
   uint8_t uiTheme = DASHBOARD_NOEL;
 #else
-  uint8_t uiTheme = LYRA;
+  uint8_t uiTheme = MINIMAL;
 #endif
   uint8_t desktopWallpaperMode = DESKTOP_WALLPAPER_1BIT;
   uint8_t vibration = VIBRATION_TOUCH_PAGE;
@@ -670,9 +671,11 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t swapLibraryFileBrowser = 0;
   bool supportsLibraryFileBrowserSwap() const {
 #if defined(CROSSINK_NOEL_EDITION)
-    return uiTheme == MINIMAL || uiTheme == DASHBOARD || uiTheme == DESKTOP || uiTheme == DASHBOARD_NOEL;
+    return uiTheme == MINIMAL || uiTheme == DASHBOARD || uiTheme == DESKTOP || uiTheme == DASHBOARD_NOEL ||
+           uiTheme == EDITORIAL || uiTheme == LIBRARY_CARD || uiTheme == AFTERNOON_SUN;
 #else
-    return uiTheme == MINIMAL || uiTheme == DASHBOARD || uiTheme == DESKTOP;
+    return uiTheme == MINIMAL || uiTheme == DASHBOARD || uiTheme == DESKTOP || uiTheme == EDITORIAL ||
+           uiTheme == LIBRARY_CARD || uiTheme == AFTERNOON_SUN;
 #endif
   }
   bool isLibraryFileBrowserSwapped() const { return supportsLibraryFileBrowserSwap() && swapLibraryFileBrowser; }

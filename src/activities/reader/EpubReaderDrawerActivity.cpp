@@ -506,8 +506,9 @@ void EpubReaderDrawerActivity::onEnter() {
   if (mappedInput.hasTouchHardware()) mappedInput.setReaderTouchscreenOverride(true);
 
   const ReaderDrawerCatalog catalog =
-      makeReaderDrawerCatalog({hasFootnotes, hasBookmarks, hasClippings, showReadingPaceReset, stablePageCount > 0,
-                               !mappedInput.hasTouchHardware(), globalStatsEnabled, bookStatsEnabled});
+      makeReaderDrawerCatalog({hasFootnotes, hasBookmarks, hasClippings, showReadingPaceReset,
+                               stablePageCount > 0, !mappedInput.hasTouchHardware(), globalStatsEnabled,
+                               bookStatsEnabled});
   for (size_t tab = 0; tab < rootRows.size(); ++tab) {
     rootRows[tab].reserve(catalog[tab].count);
     rootRows[tab].assign(catalog[tab].items.begin(), catalog[tab].items.begin() + catalog[tab].count);
@@ -2746,9 +2747,13 @@ bool EpubReaderDrawerActivity::renderPreview(int& previewFontId,
   const auto releasePreviewIfBelowReserve = [this, &previewFontId] {
     if (!ownedPreviewModel) return false;
     const auto heap = MemoryBudget::snapshot();
-    if (MemoryBudget::hasHeap(heap, MemoryBudget::EPUB_TEXT_LAYOUT_MIN_FREE,
-                              MemoryBudget::EPUB_TEXT_LAYOUT_MIN_MAX_ALLOC))
-      return false;
+    const bool hasEnoughHeap =
+        psramHeapAvailable()
+            ? (MemoryBudget::hasHeap(heap, 12U * 1024U, 4U * 1024U) &&
+               MemoryBudget::psramSnapshot().freeHeap >= MemoryBudget::EPUB_TEXT_LAYOUT_MIN_FREE)
+            : MemoryBudget::hasHeap(heap, MemoryBudget::EPUB_TEXT_LAYOUT_MIN_FREE,
+                                    MemoryBudget::EPUB_TEXT_LAYOUT_MIN_MAX_ALLOC);
+    if (hasEnoughHeap) return false;
     LOG_ERR("ERDM", "Button preview exhausted EPUB layout reserve: free=%u maxAlloc=%u", heap.freeHeap,
             heap.maxAllocHeap);
     previewUnavailable = true;

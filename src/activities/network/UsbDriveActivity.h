@@ -5,8 +5,8 @@
 
 class UsbDriveActivity final : public Activity {
  public:
-  UsbDriveActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-      : Activity("UsbDrive", renderer, mappedInput) {}
+  UsbDriveActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool resumeReader = false)
+      : Activity("UsbDrive", renderer, mappedInput), resumeReader(resumeReader) {}
 
   void onEnter() override;
   void onExit() override;
@@ -30,6 +30,7 @@ class UsbDriveActivity final : public Activity {
   void renderMessage(const char* message, const char* detail = nullptr) const;
 
   State state = State::Unsupported;
+  const bool resumeReader;
   bool preparing = true;
   bool startFailed = false;
   bool restartRequested = false;
@@ -39,5 +40,6 @@ class UsbDriveActivity final : public Activity {
   unsigned long startFailureStartedAt = 0;
   unsigned long forcedDisconnectRequestedAt = 0;
   unsigned long hostSuspendStartedAt = 0;
+  unsigned long lastBatteryRefreshAt = 0;
   ScreenTransitionRefresh screenTransitionRefresh;
 };

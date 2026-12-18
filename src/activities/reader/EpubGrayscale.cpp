@@ -23,13 +23,14 @@ bool runTiledGrayscalePass(GfxRenderer& renderer, const Page& page, const int fo
   const int displayWidthBytes = renderer.getDisplayWidthBytes();
   const size_t planeBytes = static_cast<size_t>(displayWidthBytes) * displayHeight;
 
-  const auto renderPlaneToBuffer = [&](const GfxRenderer::RenderMode mode, uint8_t* buffer) {
+  const auto renderPlaneToBuffer = [&](const GfxRenderer::RenderMode mode, uint8_t* buffer,
+                                       const bool textAlreadyRendered = false) {
     renderer.setRenderMode(mode);
     // A complete scratch plane needs only one page traversal. The target is
     // separate from the live BW framebuffer, just like an 80-row strip.
     renderer.beginStripTarget(buffer, 0, displayHeight);
-    renderer.clearScreen(0x00);
-    if (needsTextGrayscale) {
+    if (!textAlreadyRendered) renderer.clearScreen(0x00);
+    if (needsTextGrayscale && !textAlreadyRendered) {
       page.renderText(renderer, fontId, marginLeft, marginTop, foregroundBlack);
     }
     if (needsImageGrayscale) {
@@ -56,7 +57,8 @@ bool runTiledGrayscalePass(GfxRenderer& renderer, const Page& page, const int fo
   const auto allocatePlane = [planeBytes, usePsramPlanes] {
     return usePsramPlanes ? makePsramByteBufferNoThrow(planeBytes) : makeHeapByteBufferNoThrow(planeBytes);
   };
-  auto lsbPlaneBuf = (asyncRefreshPending && planeBufferFits()) ? allocatePlane() : HeapByteBuffer{};
+  auto lsbPlaneBuf =
+      ((usePsramPlanes || asyncRefreshPending) && planeBufferFits()) ? allocatePlane() : HeapByteBuffer{};
   auto msbPlaneBuf = (lsbPlaneBuf && planeBufferFits()) ? allocatePlane() : HeapByteBuffer{};
 
   if (lsbPlaneBuf) {
@@ -64,9 +66,24 @@ bool runTiledGrayscalePass(GfxRenderer& renderer, const Page& page, const int fo
       LOG_INF("EPS", "Using PSRAM grayscale planes: bytes=%u count=%u", static_cast<unsigned>(planeBytes),
               msbPlaneBuf ? 2U : 1U);
     }
-    renderPlaneToBuffer(GfxRenderer::GRAYSCALE_LSB, lsbPlaneBuf.get());
-    if (msbPlaneBuf) {
-      renderPlaneToBuffer(GfxRenderer::GRAYSCALE_MSB, msbPlaneBuf.get());
+    bool pairedText = false;
+#ifdef BOARD_HAS_PSRAM
+    if (usePsramPlanes && msbPlaneBuf && needsTextGrayscale) {
+      renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+      renderer.beginGrayPairTarget(lsbPlaneBuf.get(), msbPlaneBuf.get(), displayHeight);
+      renderer.clearScreen(0x00);
+      page.renderText(renderer, fontId, marginLeft, marginTop, foregroundBlack);
+      renderer.endStripTarget();
+      pairedText = true;
+    }
+#endif
+    // Replay images onto each completed text plane using the existing packed
+    // or scalar image writer, with the same composition order as a single plane.
+    if (!pairedText || needsImageGrayscale) {
+      renderPlaneToBuffer(GfxRenderer::GRAYSCALE_LSB, lsbPlaneBuf.get(), pairedText);
+      if (msbPlaneBuf) {
+        renderPlaneToBuffer(GfxRenderer::GRAYSCALE_MSB, msbPlaneBuf.get(), pairedText);
+      }
     }
 
     renderer.waitRefreshComplete();

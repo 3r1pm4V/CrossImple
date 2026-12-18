@@ -469,8 +469,9 @@ struct ReaderDrawerLayoutSmokeTest {
     JsonDocument original;
     SETTINGS.toJson(original);
     bool valid = true;
+    const auto base = getBaseSettingsList();
     const SettingInfo* images = nullptr;
-    for (const auto& setting : getBaseSettingsList()) {
+    for (const auto& setting : base) {
       if (settingKeyIs(setting, "imageGrayscale")) return false;
       if (settingKeyIs(setting, "imageRendering")) images = &setting;
     }
@@ -3430,12 +3431,16 @@ class SimulatorSmokeTest {
       fail("Touch gestures exposed on a button-only device");
     }
     LOG_INF("SMOKE", "Reader touch device settings visibility and activation passed");
-    const auto& base = getBaseSettingsList();
-    const size_t expectedBaseSettingsCapacity = getBaseSettingsCapacity();
-    if (base.size() != expectedBaseSettingsCapacity || base.capacity() < expectedBaseSettingsCapacity) {
-      fail("Base settings allocation mismatch: size=%zu expected=%zu capacity=%zu", base.size(),
-           expectedBaseSettingsCapacity, base.capacity());
-    }
+    const auto base = getBaseSettingsList();
+    size_t visited = 0;
+    auto verifyDescriptor = [&](const SettingInfo& setting) {
+      if (visited >= base.size() || base[visited].nameId != setting.nameId || base[visited].key != setting.key) {
+        fail("Base settings visitor differs from the UI catalog at index %zu", visited);
+      }
+      ++visited;
+    };
+    forEachBaseSetting(verifyDescriptor);
+    if (visited != base.size()) fail("Base settings visitor emitted %zu of %zu entries", visited, base.size());
     const auto device = buildSystemDeviceSettingsList(all);
     if (device.size() < 3 || device[1].nameId != StrId::STR_TIME_TO_SLEEP ||
         device[2].nameId != StrId::STR_CUSTOM_BOOTSCREEN) {

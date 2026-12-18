@@ -14,7 +14,6 @@
 #include "activities/Activity.h"
 #include "activities/reader/BookReadingStats.h"
 #include "activities/reader/GlobalReadingStats.h"
-#include "components/CoverGridHomeUi.h"
 #include "components/OptionPopup.h"
 #include "util/ButtonNavigator.h"
 
@@ -23,10 +22,6 @@ struct Rect;
 
 class HomeActivity final : public Activity {
  public:
-  // Keep one rendered carousel frame in RAM. Additional frames remain available
-  // through the SD snapshot cache and are paged in on demand.
-  static constexpr int kCarouselFrameCount = 1;
-  // Must be >= LyraCarouselMetrics::values.homeRecentBooksCount (asserted in .cpp)
   static constexpr int kMaxCachedBooks = 3;
 
  private:
@@ -34,15 +29,7 @@ class HomeActivity final : public Activity {
   friend struct BookmarkListSmokeTest;
 #endif
   ButtonNavigator buttonNavigator;
-  std::unique_ptr<CoverGridHomeUi> coverGridUi;
-  bool gridHasContinueReading = false;
   int selectorIndex = 0;
-  int lastCarouselBookIndex = 0;  // remembered position when leaving carousel row
-  int carouselCoverTouchDownIndex = -1;
-  bool carouselCoverTouchDownWasSelected = false;
-  // Touch menus use a momentary pressed state. Keep it separate from the
-  // keyboard selection so a returned Home screen cannot retain an icon tint.
-  int carouselMenuTouchDownIndex = -1;
   bool recentsLoading = false;
   bool recentsLoaded = false;
   // Silent restarts keep the panel's previous frame. The first Home paint may
@@ -93,10 +80,6 @@ class HomeActivity final : public Activity {
   uint8_t cachedRecentStoreTopCoverState = 0;
   size_t cachedRecentStoreCount = 0;
 
-  uint8_t* carouselFrames[kCarouselFrameCount] = {};
-  bool carouselFramesReady = false;
-  bool carouselFramesInverted = false;
-  bool carouselWarmupPending = false;
   ScreenInsets insetsBeforeFrontlightPanel;
   uint8_t themeBeforeFrontlightPanel = 0;
   uint8_t scaleBeforeFrontlightPanel = 0;
@@ -123,25 +106,12 @@ class HomeActivity final : public Activity {
   void freeCoverBuffer();     // Free the stored cover buffer
   void invalidateCoverCache();
   void invalidatePolarityMismatchedCaches();
-  void preRenderCarouselFrames();
-  void freeCarouselFrames();
-  bool allocateCarouselFrameSlots(int targetFrameCount);
-  bool saveCarouselFrameToDisk(uint64_t cacheKeyHash, int bookCount, int bookIdx, int slotIdx);
-  bool loadCarouselFrameFromDisk(uint64_t cacheKeyHash, int bookCount, int bookIdx, int slotIdx);
-  int chooseCarouselEvictionSlot(int centerIdx, int bookCount,
-                                 std::optional<int> protectedBookIdx = std::nullopt) const;
-  void renderCarouselFrameToCurrentBuffer(int bookIdx);
-  void renderCarouselFrame(int bookIdx, int slotIdx);
   int getHighlightedBookIndex() const;
   int getVisibleRecentBookCount() const;
   bool canSwapHomeBook() const;
   void showNextRecentBookOnHome();
   void updateHighlightedBookContext(bool allowChapterTitleRead = true);
   void loadRecentBooks(int maxBooks);
-  // Returns true when Home needs a repaint for new artwork or to clear progress.
-  bool loadCoverGridThumbnails();
-  void activateCoverGridSelection();
-  void loadAllBookStats();
   void loadRecentCovers(int coverHeight);
 
  public:

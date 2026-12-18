@@ -34,6 +34,50 @@ static constexpr uint32_t LOG_RTC_MAGIC = 0xDEADBEEF;
 // allowing any startup log to overwrite it. This costs no second log buffer.
 static std::atomic<bool> logRetentionPaused{true};
 
+#ifdef CROSSINK_SD_LOG_FILE
+#include <freertos/FreeRTOS.h>
+#include <freertos/portmacro.h>
+static portMUX_TYPE sdLogMux = portMUX_INITIALIZER_UNLOCKED;
+static constexpr size_t SD_LOG_BUF_CAP = 16384;
+static char sdLogBuf[SD_LOG_BUF_CAP];
+static size_t sdLogLen = 0;
+
+static void appendToSdLogBuffer(const char* message) {
+  const size_t msgLen = strnlen(message, MAX_ENTRY_LEN);
+  if (msgLen == 0) return;
+  portENTER_CRITICAL(&sdLogMux);
+  const size_t avail = (sdLogLen < SD_LOG_BUF_CAP) ? (SD_LOG_BUF_CAP - sdLogLen) : 0;
+  const size_t toCopy = (msgLen < avail) ? msgLen : avail;
+  if (toCopy > 0) {
+    memcpy(sdLogBuf + sdLogLen, message, toCopy);
+    sdLogLen += toCopy;
+  }
+  portEXIT_CRITICAL(&sdLogMux);
+}
+
+size_t pendingSdLogBytes() {
+  portENTER_CRITICAL(&sdLogMux);
+  const size_t len = sdLogLen;
+  portEXIT_CRITICAL(&sdLogMux);
+  return len;
+}
+
+size_t drainSdLogBuffer(char* out, size_t maxLen) {
+  if (!out || maxLen == 0) return 0;
+  portENTER_CRITICAL(&sdLogMux);
+  const size_t n = (sdLogLen < maxLen) ? sdLogLen : maxLen;
+  if (n > 0) {
+    memcpy(out, sdLogBuf, n);
+    if (n < sdLogLen) {
+      memmove(sdLogBuf, sdLogBuf + n, sdLogLen - n);
+    }
+    sdLogLen -= n;
+  }
+  portEXIT_CRITICAL(&sdLogMux);
+  return n;
+}
+#endif
+
 void pauseLogRetention(const bool paused) { logRetentionPaused = paused; }
 
 void addToLogRingBuffer(const char* message) {
@@ -93,6 +137,9 @@ void logPrintf(const char* level, const char* origin, const char* format, ...) {
   logSerial.print(buf);
 #endif
   addToLogRingBuffer(buf);
+#ifdef CROSSINK_SD_LOG_FILE
+  appendToSdLogBuffer(buf);
+#endif
 }
 
 std::string getLastLogs() {

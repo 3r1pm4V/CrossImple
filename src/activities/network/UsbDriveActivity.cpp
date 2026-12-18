@@ -1,10 +1,14 @@
 #include "UsbDriveActivity.h"
 
 #include <Arduino.h>
+#include <BatteryMonitor.h>
+#include <BoardConfig.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
 #include <SdCardFontSystem.h>
+
+#include <cstdio>
 
 #include "FilenameFontSystem.h"
 #include "MappedInputManager.h"
@@ -32,6 +36,7 @@ void UsbDriveActivity::onEnter() {
   startFailureStartedAt = 0;
   forcedDisconnectRequestedAt = 0;
   hostSuspendStartedAt = 0;
+  lastBatteryRefreshAt = millis();
 
   // Paint the instruction screen before detaching the filesystem and exposing
   // its block device to the host. The two operations must never overlap.
@@ -86,6 +91,10 @@ void UsbDriveActivity::onExit() {
 }
 
 void UsbDriveActivity::loop() {
+  if (BoardConfig::isX4Classic() && millis() - lastBatteryRefreshAt >= 30000) {
+    lastBatteryRefreshAt = millis();
+    requestUpdate();
+  }
 #ifndef SIMULATOR
   if (!startFailed) {
     const auto storageState = Storage.usbDriveState();
@@ -173,6 +182,22 @@ void UsbDriveActivity::render(RenderLock&&) {
   } else {
     CompactHeader::drawTitle(renderer, title);
   }
+  if (BoardConfig::isX4Classic()) {
+    static const BatteryMonitor battery;
+    uint16_t percent = 0;
+    const bool known = battery.readPercentageChecked(percent);
+    const bool charging = battery.isCharging();
+    if (known || charging) {
+      char level[96];
+      if (known) {
+        snprintf(level, sizeof(level), "%s %u%%%s%s", tr(STR_BATTERY), static_cast<unsigned>(percent),
+                 charging ? " · " : "", charging ? tr(STR_USB_DRIVE_CHARGING) : "");
+      } else {
+        snprintf(level, sizeof(level), "%s", tr(STR_USB_DRIVE_CHARGING));
+      }
+      renderer.drawCenteredText(UI_10_FONT_ID, CompactHeader::contentTop(renderer), level);
+    }
+  }
 
   if (preparing) {
     renderMessage(tr(STR_USB_DRIVE_PREPARING), tr(STR_USB_DRIVE_EJECT_HINT));
@@ -185,7 +210,8 @@ void UsbDriveActivity::render(RenderLock&&) {
         break;
       case State::Connected:
       case State::Accessed:
-        renderMessage(tr(STR_USB_DRIVE_CONNECTED), tr(STR_USB_DRIVE_EJECT_HINT));
+        renderMessage(tr(STR_USB_DRIVE_CONNECTED),
+                      resumeReader ? tr(STR_USB_DRIVE_EJECT_RESUME_HINT) : tr(STR_USB_DRIVE_EJECT_HINT));
         break;
       case State::IoError:
         renderMessage(startFailed ? tr(STR_USB_DRIVE_START_ERROR) : tr(STR_USB_DRIVE_ERROR));
@@ -227,6 +253,10 @@ void UsbDriveActivity::restartToHome() {
 #else
   delay(20);
   handoffUsbOtgToSerialJtag();
+  if (resumeReader) {
+    silentRestartToReader();
+    return;
+  }
   restartToHomeAfterStorageHandoff();
 #endif
 }

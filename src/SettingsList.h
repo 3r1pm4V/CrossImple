@@ -510,12 +510,7 @@ inline SettingInfo buildSideButtonActionSetting(const StrId nameId, uint8_t Cros
 // Each entry has a key (for JSON API) and category (for grouping).
 // ACTION-type entries and entries without a key are device-only.
 //
-// The static list is constructed exactly once (master's optimization, #1086 +
-// #1636) so the per-entry SettingInfo cost is paid once. Read-only consumers
-// can use it directly; mutable device UI lists use getSettingsList(), which
-// returns an owned copy and can add SD-card font and dictionary options.
-// 110 common entries, plus Publisher Fonts on scalable-font builds and four
-// edge gestures on touch devices; getBaseSettingsCapacity() adds the three persisted IMU entries.
+// The persisted catalog always includes the three tilt settings.
 #if CROSSINK_SCALABLE_FONTS
 inline constexpr size_t BASE_SETTINGS_CAPACITY = 122 + (CROSSINK_APP_CAP_TOUCH ? 4 : 0);
 #else
@@ -523,10 +518,20 @@ inline constexpr size_t BASE_SETTINGS_CAPACITY = 121 + (CROSSINK_APP_CAP_TOUCH ?
 #endif
 
 inline size_t getBaseSettingsCapacity() {
-  return BASE_SETTINGS_CAPACITY + (QuickActions::supportsTiltPageTurn() ? 3 : 0);
+  return BASE_SETTINGS_CAPACITY + 3;
 }
 
-const std::vector<SettingInfo>& getBaseSettingsList();
+using SettingVisitor = void (*)(void* context, SettingInfo& setting);
+
+// Descriptors live for the duration of the callback. UI callers may move them into an owning list.
+void forEachBaseSetting(SettingVisitor visit, void* context);
+
+template <typename Fn>
+void forEachBaseSetting(Fn& visit) {
+  forEachBaseSetting([](void* context, SettingInfo& setting) { (*static_cast<Fn*>(context))(setting); }, &visit);
+}
+
+std::vector<SettingInfo> getBaseSettingsList();
 
 inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* registry = nullptr) {
   std::vector<SettingInfo> v = getBaseSettingsList();

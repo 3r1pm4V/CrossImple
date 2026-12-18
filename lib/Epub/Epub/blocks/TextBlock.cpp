@@ -1,6 +1,7 @@
 #include "TextBlock.h"
 
 #include <BidiUtils.h>
+#include <EpdFontData.h>
 #include <GfxRenderer.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -311,6 +312,14 @@ void TextBlock::render(const GfxRenderer& renderer, int fontId, const int x, con
   const bool scanning = renderer.isFontCacheScanning();
   const int baseFont = fontId;
   const int baseline = maxAscender(renderer, baseFont);
+  const int rubyShift = getRubyShift(baseline);
+
+  // Grayscale strip passes render the whole page once per strip band; skip the
+  // entire line when its ink cannot reach the active band.
+  const int topOverhang = rubyShift + baseline + combiningMark::MIN_GAP_PX;
+  if (!renderer.glyphIntersectsStrip(0, y - topOverhang, renderer.getScreenWidth(), y + rubyShift + 2 * baseline)) {
+    return;
+  }
   for (uint16_t i = 0; i < numWords; i++) {
     fontId = wordFontId(renderer, baseFont, i);
     const int ascender = renderer.getFontAscenderSize(fontId);

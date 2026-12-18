@@ -212,6 +212,10 @@ bool HalGPIO::waitForInput(const uint32_t timeoutMs) {
 #endif
   return InputWake::wait(timeoutMs, inputMgr);
 }
+
+bool HalGPIO::tryLightSleepForInput(const uint32_t timeoutMs, bool& inputWake) {
+  return !inputMgr.isDebouncePending() && InputWake::tryLightSleep(timeoutMs, inputWake);
+}
 void HalGPIO::startButtonCapture() {
 #if FREEINK_DEVICE_METALIO_EINK4
   if (BoardConfig::isMetalioEInk4()) return;

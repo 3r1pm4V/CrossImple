@@ -120,9 +120,26 @@ class ReaderButtonShortcuts {
     const uint8_t effectiveLongAction = longAction;
 #endif
 
+    const bool isPageAction = effectiveShortAction == CrossPointSettings::PAGE_TURN ||
+                              effectiveShortAction == CrossPointSettings::PREVIOUS_PAGE;
+    const bool chordPossible =
+        (button == MappedInputManager::Button::Up || button == MappedInputManager::Button::Down) &&
+        SETTINGS.sideButtonChordAction != CrossPointSettings::CHORD_DISABLED;
+    const bool instantAllowed = isPageAction && !chordPossible &&
+#if FREEINK_DEVICE_METALIO_EINK4 && CROSSINK_APP_CAP_TOUCH
+                                !state.isCapacitive &&
+#endif
+                                (button != MappedInputManager::Button::Down ||
+                                 !input.isPressed(MappedInputManager::Button::Power));
+
     result.consumed = true;
-    if (!state.longFired && effectiveLongAction != CrossPointSettings::IGNORE &&
-        now - state.pressedAt >= ReaderUtils::SKIP_HOLD_MS && (pressed || released)) {
+    if (!state.longFired && effectiveLongAction == CrossPointSettings::IGNORE && instantAllowed &&
+        (input.wasPressed(button) || released)) {
+      state.longFired = true;
+      result.triggered = true;
+      result.action = effectiveShortAction;
+    } else if (!state.longFired && effectiveLongAction != CrossPointSettings::IGNORE &&
+               now - state.pressedAt >= ReaderUtils::SKIP_HOLD_MS && (pressed || released)) {
       state.longFired = true;
       result.triggered = true;
       result.longPress = true;

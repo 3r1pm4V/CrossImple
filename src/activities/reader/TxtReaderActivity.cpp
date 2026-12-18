@@ -19,6 +19,7 @@
 #include "MappedInputManager.h"
 #include "QuickActions.h"
 #include "ReaderUtils.h"
+#include "util/TextAaDiagnostic.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "activities/boot_sleep/SleepCoverAssets.h"
@@ -938,6 +939,7 @@ void TxtReaderActivity::renderPage() {
   openingFeedback.finish();
 
   const bool useTextAa = SETTINGS.textAntiAliasing && !SETTINGS.fastPageTurn;
+  const ReaderUtils::ReaderRefreshScope readerRefresh(renderer);
 
   // BW rendering
   renderLines();
@@ -948,8 +950,17 @@ void TxtReaderActivity::renderPage() {
                                                                              renderLines();
                                                                              return true;
                                                                            });
+  const bool combinedGrayscaleBase = !deferred && useTextAa && renderer.combinesGrayscaleBase();
+#if CROSSINK_TEXT_AA_TRACE
+  const TextAaDiagnostic::Page aaDiagnostic("TXT", useTextAa, false, SETTINGS.textAntiAliasing,
+                                             SETTINGS.fastPageTurn, renderer.isDisplayInverted(), false,
+                                             combinedGrayscaleBase, deferred, pagesUntilFullRefresh);
+  LOG_INF("AA", "TXT textAA=%d fast=%d inverted=%d combined=%d countdown=%d", SETTINGS.textAntiAliasing,
+          SETTINGS.fastPageTurn, renderer.isDisplayInverted(), combinedGrayscaleBase, pagesUntilFullRefresh);
+#endif
   if (!deferred) {
-    auto request = ReaderUtils::PageRefresh::Blocking;
+    const auto request = combinedGrayscaleBase ? ReaderUtils::PageRefresh::GrayscaleBase
+                                               : ReaderUtils::PageRefresh::Blocking;
     ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh, request);
   }
 

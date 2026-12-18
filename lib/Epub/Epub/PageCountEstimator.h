@@ -38,6 +38,17 @@ struct PageCountEstimator {
     return saturatingMultiply(knownNonImageUnits, totalBytes) / consumedBytes;
   }
 
+  // Scale known non-image units proportionally by targetBytes / baseBytes.
+  // Unlike projectNonImageUnits, targetBytes may be smaller than baseBytes
+  // (e.g. projecting unknown chapter-group siblings from known ones).
+  static constexpr uint64_t scaleUnitsByBytes(const uint64_t knownUnits, const uint64_t targetBytes,
+                                              const uint64_t baseBytes) {
+    if (knownUnits == 0 || targetBytes == 0 || baseBytes == 0) {
+      return 0;
+    }
+    return saturatingMultiply(knownUnits, targetBytes) / baseBytes;
+  }
+
   // Estimate total pages from completed physical pages and their protected
   // image units.  This is allocation-free and preserves the old byte-ratio
   // result exactly when imageUnits is zero.

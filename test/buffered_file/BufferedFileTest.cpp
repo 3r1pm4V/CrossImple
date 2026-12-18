@@ -223,6 +223,22 @@ TEST(BufferedFilePrint, NullBufferPassesThrough) {
   EXPECT_EQ(file.bytes, expected);
 }
 
+TEST(BufferedFilePrint, PageOffsetsIncludeBytesStillInTheBatch) {
+  HalFile file;
+  ASSERT_EQ(file.write("head", 4), 4U);
+  std::array<uint8_t, 8> stage{};
+  serialization::BufferedFilePrint out(file, stage.data(), stage.size());
+  EXPECT_EQ(out.position(), 4U);
+  ASSERT_EQ(out.write(reinterpret_cast<const uint8_t*>("first"), 5), 5U);
+  EXPECT_EQ(file.position(), 4U);
+  EXPECT_EQ(out.position(), 9U);
+  ASSERT_EQ(out.write(reinterpret_cast<const uint8_t*>("second"), 6), 6U);
+  EXPECT_EQ(file.position(), 9U);
+  EXPECT_EQ(out.position(), 15U);
+  ASSERT_TRUE(out.commit());
+  EXPECT_EQ(file.position(), 15U);
+}
+
 TEST(BufferedFilePrint, ShortDeviceWriteIsReportedByCommitAndStopsLaterWrites) {
   HalFile file;
   file.writeLimit = 3;

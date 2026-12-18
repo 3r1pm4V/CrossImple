@@ -75,6 +75,8 @@ class HalDisplay {
   // True when the normal async refresh is equivalent to the panel's grayscale
   // base pass. X3 has a dedicated grayscale waveform and must stay blocking.
   bool supportsAsyncGrayscaleBase() const;
+  bool combinesGrayscaleBase() const;
+  void setReaderRefresh(bool reading);
   bool supportsDeferredGrayscaleBase() const;
   bool displayGrayscaleBaseAsync(RefreshMode fallback);
   void refreshDisplay(RefreshMode mode = RefreshMode::FAST_REFRESH, bool turnOffScreen = false);
@@ -82,6 +84,7 @@ class HalDisplay {
 
   // Power management
   void deepSleep();
+  void powerOffBetweenFrames();
 
   // Access to frame buffer
   uint8_t* getFrameBuffer() const;

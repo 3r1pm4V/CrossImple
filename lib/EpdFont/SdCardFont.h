@@ -338,7 +338,7 @@ class SdCardFont {
   int buildAdvanceTableRange(Iter begin, Iter end, bool includeSpace, bool includeHyphen, uint8_t styleMask,
                              const char* extraText = nullptr);
   int prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint32_t cpCount, bool metadataOnly,
-                   bool includeKerning);
+                   bool includeKerning, HeapByteBuffer& bitmapBatch);
 
   // Global helpers
   void freeAll();

@@ -68,6 +68,10 @@ void logPrintf(const char* level, const char* origin, const char* format, ...);
 
 std::string getLastLogs();
 void clearLastLogs();
+#ifdef CROSSINK_SD_LOG_FILE
+size_t drainSdLogBuffer(char* out, size_t maxLen);
+size_t pendingSdLogBytes();
+#endif
 // Serial output continues while retained pre-crash logs are protected during startup.
 void pauseLogRetention(bool paused);
 // Validates the RTC log state (magic word + logHead range). Returns true if

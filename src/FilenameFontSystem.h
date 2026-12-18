@@ -9,6 +9,7 @@
 #if CROSSINK_SCALABLE_FONTS
 #include <HalScalableFont.h>
 #include <SdCardFontRegistry.h>
+#include <EpdFont.h>
 #endif
 
 class GfxRenderer;
@@ -26,6 +27,7 @@ class FilenameFontSystem {
 #endif
   static constexpr const char* FONT_DIR = "/.crossink/languages/fonts";
   bool ensureLoaded(GfxRenderer& renderer);
+  bool ensureLoadedIfHasCjk(GfxRenderer& renderer, const char* utf8Text);
   void release(GfxRenderer& renderer);
   // File-transfer screens can replace fonts or hand the SD card to the host.
   // Keep the suspension across child screens until storage is safe again.
@@ -45,6 +47,21 @@ class FilenameFontSystem {
   FontLoadError lastError_ = FontLoadError::None;
   FontLoadError scanFamilyInDir(const char* baseDir, const char* name, SdCardFontFamilyInfo& family);
   FontLoadError scanFamily(const char* name, SdCardFontFamilyInfo& family);
+
+  struct MiniCache {
+    std::vector<uint32_t> codepoints;
+    std::vector<EpdGlyph> glyphs;
+    std::vector<EpdUnicodeInterval> intervals;
+    std::vector<uint8_t> bitmap;
+    EpdFontData fontData{};
+    std::unique_ptr<EpdFont> font;
+    bool loadedFromDisk = false;
+    bool attachedToRenderer = false;
+  };
+  MiniCache miniCache_;
+  bool loadMiniCacheFromSd();
+  void saveMiniCacheToSd() const;
+  bool attachMiniCache(GfxRenderer& renderer);
 #endif
 };
 

@@ -41,6 +41,7 @@ class SleepActivity final : public Activity {
   BitmapPlacement prepareSleepBitmap(Bitmap& bitmap) const;
   bool drawSleepBitmap(Bitmap& bitmap, const BitmapPlacement& placement) const;
   bool renderBitmapSleepScreen(Bitmap& bitmap) const;
+  bool renderCustomSleepBmp(const std::string& path) const;
   void renderLastScreenSleepScreen() const;
   void renderBlankSleepScreen() const;
   void renderOverlaySleepScreen(Bitmap* cover = nullptr) const;

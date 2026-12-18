@@ -1780,9 +1780,8 @@ void CrossPointWebServer::handlePostStatusBars() {
 }
 
 void CrossPointWebServer::handleGetSettings() const {
-  // The device settings UI needs an owned, mutable copy of the settings list.
-  // The web API only reads it, so iterate the static base list directly rather
-  // than copying its nested vectors and callbacks while WiFi is using the heap.
+  // Build the base settings list on demand for the duration of this response so
+  // it does not stay resident on the heap after boot.
   sdFontSystem.refreshIfDirty();
   const auto& settings = getBaseSettingsList();
   const auto& fontFamilies = sdFontSystem.registry().getFamilies();

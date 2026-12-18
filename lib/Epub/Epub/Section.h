@@ -11,6 +11,9 @@
 
 class Page;
 class GfxRenderer;
+namespace serialization {
+class BufferedFilePrint;
+}
 class ChapterHtmlSlimParser;
 class CssParser;
 
@@ -66,12 +69,15 @@ class Section {
     float smoothedEstimate = 0;
     uint32_t smoothedAtConsumed = 0;
     // Staging buffer for page serialization (see onPageComplete()).
-    std::unique_ptr<uint8_t[]> pageWriteBuffer;
+    HeapByteBuffer pageWriteBuffer;
+    size_t pageWriteCapacity = 0;
   };
   std::unique_ptr<BuildContext> build_;
   // createSectionFile()'s staging buffer while that full build runs; it owns the
   // allocation. Incremental builds use BuildContext::pageWriteBuffer instead.
   uint8_t* fullBuildPageWriteBuffer_ = nullptr;
+  size_t fullBuildPageWriteCapacity_ = 0;
+  serialization::BufferedFilePrint* fullBuildPageWriter_ = nullptr;
   bool buildComplete_ = false;
   bool lastImagesWereSuppressed_ = false;
   bool lastLayoutAbortedForLowMemory_ = false;
@@ -95,6 +101,7 @@ class Section {
   uint32_t publisherLoadedFaces_ = 0;
   bool writePublisherFontState();
   bool writeSectionFileHeader(const ReaderRenderSpec& spec);
+  bool hasActiveBuildPassedPartial() const;
   uint32_t onPageComplete(std::unique_ptr<Page> page);
   bool ensureBuildFileOpen();
   bool finalizeBuild();

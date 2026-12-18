@@ -7,6 +7,7 @@
 #include <BuildScratch.h>
 #include <FontDecompressor.h>
 #include <HalGPIO.h>
+#include <ImageOpsConfig.h>
 #if defined(CROSSINK_LANGUAGE_BENCHMARK)
 #include <LanguageBenchmark.h>
 #endif
@@ -21,6 +22,9 @@
 
 #include "FontCacheManager.h"
 #include "GlyphBitmap.h"
+#if CROSSPOINT_ACCELERATED_IMAGES
+#include "ImagePackedWriter.h"
+#endif
 
 namespace {
 
@@ -95,6 +99,10 @@ void draw2BitFontPixel(const GfxRenderer& renderer, const GfxRenderer::RenderMod
     renderer.drawPixel(x, y, false);
   } else if (renderMode == GfxRenderer::GRAYSCALE_LSB && bmpVal == 1) {
     renderer.drawPixel(x, y, false);
+#ifdef BOARD_HAS_PSRAM
+  } else if (renderMode == GfxRenderer::GRAYSCALE_LSB && bmpVal == 2 && renderer.hasGrayPairTarget()) {
+    renderer.drawPixel(x, y, false, true);
+#endif
   }
 }
 
@@ -971,6 +979,12 @@ void GfxRenderer::drawGlyphBitmap(const uint8_t* bitmap, const int width, const 
   const glyphBitmap::Plane plane = mode == BW              ? glyphBitmap::Plane::BW
                                    : mode == GRAYSCALE_MSB ? glyphBitmap::Plane::GrayMSB
                                                            : glyphBitmap::Plane::GrayLSB;
+#ifdef BOARD_HAS_PSRAM
+  if (grayPairMsb_) {
+    glyphBitmap::drawGrayPair(bitmap, width, height, twoBit, mode == BW, state, target, grayPairMsb_, clip);
+    return;
+  }
+#endif
   glyphBitmap::draw(bitmap, width, height, twoBit, plane, state, target, clip);
 }
 
@@ -999,7 +1013,7 @@ bool GfxRenderer::isPixelBlack(const int x, const int y) const {
   return (target[byteIndex] & (1 << bitPosition)) == 0;
 }
 
-void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
+void GfxRenderer::drawPixel(const int x, const int y, const bool state, [[maybe_unused]] const bool msbOnly) const {
   if (textClipActive_ && (x < textClipLeft_ || x >= textClipRight_ || y < textClipTop_ || y >= textClipBottom_)) {
     return;
   }
@@ -1033,6 +1047,16 @@ void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
   const uint32_t byteIndex = rowY * panelWidthBytes + (phyX / 8);
   const uint8_t bitPosition = 7 - (phyX % 8);  // MSB first
 
+#ifdef BOARD_HAS_PSRAM
+  if (grayPairMsb_) {
+    if (state) {
+      grayPairMsb_[byteIndex] &= ~(1 << bitPosition);
+    } else {
+      grayPairMsb_[byteIndex] |= 1 << bitPosition;
+    }
+    if (msbOnly) return;
+  }
+#endif
   if (state) {
     target[byteIndex] &= ~(1 << bitPosition);  // Clear bit
   } else {
@@ -1583,10 +1607,14 @@ void GfxRenderer::fillRectDither(const int x, const int y, const int width, cons
 }
 
 template <Color C>
-void GfxRenderer::fillRectImpl(const int x, const int y, const int width, const int height) const {
+void GfxRenderer::fillRectImpl(const int x, const int y, const int width, const int height,
+                               uint8_t* const planeTarget) const {
   if constexpr (C == Color::Clear) return;
   if (width <= 0 || height <= 0) return;
   if (fontCacheManager_ && fontCacheManager_->isScanning()) return;
+#ifdef BOARD_HAS_PSRAM
+  if (grayPairMsb_ && !planeTarget) fillRectImpl<C>(x, y, width, height, grayPairMsb_);
+#endif
 
   // Clip in logical space.
   const int screenW = getScreenWidth();
@@ -1616,7 +1644,7 @@ void GfxRenderer::fillRectImpl(const int x, const int y, const int width, const 
   int phyY1 = std::max(paY, pbY);
 
   // Strip mode: clip Y range to the active band and redirect writes.
-  uint8_t* target = getWriteTarget();
+  uint8_t* target = planeTarget ? planeTarget : getWriteTarget();
   const int originY = getWriteOriginY();
   const int writeRows = getWriteRows();
   phyY0 = std::max(phyY0, originY);
@@ -1753,10 +1781,10 @@ void GfxRenderer::fillRectImpl(const int x, const int y, const int width, const 
   }
 }
 
-template void GfxRenderer::fillRectImpl<Color::Black>(int, int, int, int) const;
-template void GfxRenderer::fillRectImpl<Color::White>(int, int, int, int) const;
-template void GfxRenderer::fillRectImpl<Color::LightGray>(int, int, int, int) const;
-template void GfxRenderer::fillRectImpl<Color::DarkGray>(int, int, int, int) const;
+template void GfxRenderer::fillRectImpl<Color::Black>(int, int, int, int, uint8_t*) const;
+template void GfxRenderer::fillRectImpl<Color::White>(int, int, int, int, uint8_t*) const;
+template void GfxRenderer::fillRectImpl<Color::LightGray>(int, int, int, int, uint8_t*) const;
+template void GfxRenderer::fillRectImpl<Color::DarkGray>(int, int, int, int, uint8_t*) const;
 
 void GfxRenderer::maskRoundedRectOutsideCorners(const int x, const int y, const int width, const int height,
                                                 const int radius, const Color color) const {
@@ -2106,6 +2134,59 @@ void GfxRenderer::drawIconInverted(const uint8_t bitmap[], const int x, const in
   }
 }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+namespace {
+imagePacked::Writer makeImagePackedWriter(const GfxRenderer& renderer, int width, int imageX, int first, int end,
+                                          bool monochrome, bool transparent, bool enabled) {
+  glyphBitmap::Target target{renderer.getWriteTarget(),  renderer.getDisplayWidth(), renderer.getDisplayWidthBytes(),
+                             renderer.getWriteOriginY(), renderer.getWriteRows(),    {}};
+  auto& frame = target.frame;
+  const auto orientation = renderer.getOrientation();
+  const int w = renderer.getDisplayWidth(), h = renderer.getDisplayHeight();
+  rotateCoordinates(orientation, imageX, 0, &frame.x, &frame.y, w, h);
+  int px, py;
+  rotateCoordinates(orientation, imageX + 1, 0, &px, &py, w, h);
+  frame.dxX = px - frame.x;
+  frame.dxY = py - frame.y;
+  rotateCoordinates(orientation, imageX, 1, &px, &py, w, h);
+  frame.dyX = px - frame.x;
+  frame.dyY = py - frame.y;
+  int clipLeft = 0;
+  int clipTop = 0;
+  int clipRight = renderer.getScreenWidth();
+  int clipBottom = renderer.getScreenHeight();
+  if (renderer.getTextClip(clipLeft, clipTop, clipRight, clipBottom)) {
+    first = std::max(first, clipLeft - imageX);
+    end = std::min(end, clipRight - imageX);
+    clipTop = std::max(0, clipTop);
+    clipBottom = std::min(renderer.getScreenHeight(), clipBottom);
+  }
+  first = std::max(first, -imageX);
+  end = std::min(end, renderer.getScreenWidth() - imageX);
+  const auto mode = renderer.getRenderMode();
+  auto plane = glyphBitmap::Plane::BW;
+  if (!monochrome) {
+    switch (mode) {
+      case GfxRenderer::BW:
+        break;
+      case GfxRenderer::GRAYSCALE_LSB:
+        plane = glyphBitmap::Plane::GrayLSB;
+        break;
+      case GfxRenderer::GRAYSCALE_MSB:
+        plane = glyphBitmap::Plane::GrayMSB;
+        break;
+      default:
+        enabled = false;
+        break;
+    }
+  }
+  const bool effectiveTransparent = transparent && (monochrome || mode == GfxRenderer::BW || !renderer.grayPlanesAreAbsolute());
+  return imagePacked::Writer(target, width, first, end, clipTop, clipBottom, plane,
+                             renderer.grayPlanesAreAbsolute(), effectiveTransparent, enabled);
+}
+}  // namespace
+#endif
+
 bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, const int maxWidth, const int maxHeight,
                              const float cropX, const float cropY, const bool monochromeMask) const {
   if (fontCacheManager_ && fontCacheManager_->isScanning()) return false;
@@ -2152,6 +2233,10 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
   auto* outputRow = bitmapScratchOutputRow_;
   auto* rowBytes = bitmapScratchRowBytes_;
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  auto packed = makeImagePackedWriter(*this, bitmap.getWidth(), x - cropPixX, cropPixX, bitmap.getWidth() - cropPixX,
+                                      monochromeMask, true, !isScaled);
+#endif
   for (int bmpY = 0; bmpY < (bitmap.getHeight() - cropPixY); bmpY++) {
     // The BMP's (0, 0) is the bottom-left corner (if the height is positive, top-left if negative).
     // Screen's (0, 0) is the top-left corner.
@@ -2175,6 +2260,9 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
       continue;
     }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+    if (packed.writeRow(outputRow, screenY)) continue;
+#endif
     for (int bmpX = cropPixX; bmpX < bitmap.getWidth() - cropPixX; bmpX++) {
       int screenX = bmpX - cropPixX;
       if (isScaled) {
@@ -2201,6 +2289,9 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
     }
   }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  packed.flush();
+#endif
   const int sourceWidth = bitmap.getWidth() - cropPixX * 2;
   const int sourceHeight = bitmap.getHeight() - cropPixY * 2;
   const int renderedWidth = isScaled ? static_cast<int>(std::floor((sourceWidth - 1) * scale)) + 1 : sourceWidth;
@@ -2233,6 +2324,9 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
   auto* outputRow = bitmapScratchOutputRow_;
   auto* rowBytes = bitmapScratchRowBytes_;
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  auto packed = makeImagePackedWriter(*this, bitmap.getWidth(), x, 0, bitmap.getWidth(), true, true, !isScaled);
+#endif
   for (int bmpY = 0; bmpY < bitmap.getHeight(); bmpY++) {
     // Read rows sequentially using readNextRow
     if (bitmap.readNextRow(outputRow, rowBytes) != BmpReaderError::Ok) {
@@ -2250,6 +2344,9 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
       continue;
     }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+    if (packed.writeRow(outputRow, screenY)) continue;
+#endif
     for (int bmpX = 0; bmpX < bitmap.getWidth(); bmpX++) {
       int screenX = x + (isScaled ? static_cast<int>(std::floor(bmpX * scale)) : bmpX);
       if (screenX >= getScreenWidth()) {
@@ -2271,6 +2368,9 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
     }
   }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  packed.flush();
+#endif
   const int renderedWidth =
       isScaled ? static_cast<int>(std::floor((bitmap.getWidth() - 1) * scale)) + 1 : bitmap.getWidth();
   const int renderedHeight =
@@ -2415,6 +2515,9 @@ void GfxRenderer::clearScreen(const uint8_t color) const {
   if (_stripActive) {
     // Clear only the active band's scratch, not the shared framebuffer.
     memset(_stripBuf, color, static_cast<size_t>(panelWidthBytes) * _stripRows);
+#ifdef BOARD_HAS_PSRAM
+    if (grayPairMsb_) memset(grayPairMsb_, color, static_cast<size_t>(panelWidthBytes) * _stripRows);
+#endif
     return;
   }
   display.clearScreen(color);
@@ -2431,7 +2534,18 @@ void GfxRenderer::beginStripTarget(uint8_t* scratch, int stripY0, int stripRows)
   _stripActive = true;
 }
 
+#ifdef BOARD_HAS_PSRAM
+void GfxRenderer::beginGrayPairTarget(uint8_t* lsb, uint8_t* msb, const int rows) const {
+  assert(msb && msb != lsb && renderMode == GRAYSCALE_LSB);
+  beginStripTarget(lsb, 0, rows);
+  grayPairMsb_ = msb;
+}
+#endif
+
 void GfxRenderer::endStripTarget() const {
+#ifdef BOARD_HAS_PSRAM
+  grayPairMsb_ = nullptr;
+#endif
   _stripActive = false;
   _stripBuf = nullptr;
   _stripY0 = 0;
@@ -2503,7 +2617,20 @@ void GfxRenderer::invertRect(const int x, const int y, const int width, const in
   }
 }
 
+#if defined(CROSSINK_READER_SD_PROFILE)
+namespace {
+struct ReaderDisplayTiming {
+  uint32_t& totalMs;
+  const uint32_t startedAt = millis();
+  ~ReaderDisplayTiming() { totalMs += millis() - startedAt; }
+};
+}  // namespace
+#endif
+
 void GfxRenderer::displayBuffer(const HalDisplay::RefreshMode refreshMode, const bool turnOffScreen) const {
+#if defined(CROSSINK_READER_SD_PROFILE)
+  ReaderDisplayTiming readerTiming{readerDisplayCallMs};
+#endif
 #if defined(CROSSINK_LANGUAGE_BENCHMARK)
   language_benchmark::DisplayScope timing;
 #endif
@@ -2544,6 +2671,9 @@ void GfxRenderer::writeFramebufferRegion(uint16_t x, uint16_t y, uint16_t w, uin
 }
 
 void GfxRenderer::displayBufferAsync(const HalDisplay::RefreshMode refreshMode) const {
+#if defined(CROSSINK_READER_SD_PROFILE)
+  ReaderDisplayTiming readerTiming{readerDisplayCallMs};
+#endif
 #if defined(CROSSINK_LANGUAGE_BENCHMARK)
   language_benchmark::DisplayScope timing;
 #endif
@@ -2557,6 +2687,9 @@ void GfxRenderer::displayBufferAsync(const HalDisplay::RefreshMode refreshMode) 
 }
 
 void GfxRenderer::waitRefreshComplete() const {
+#if defined(CROSSINK_READER_SD_PROFILE)
+  ReaderDisplayTiming readerTiming{readerDisplayCallMs};
+#endif
 #if defined(CROSSINK_LANGUAGE_BENCHMARK)
   language_benchmark::DisplayScope timing;
 #endif
@@ -2566,6 +2699,10 @@ void GfxRenderer::waitRefreshComplete() const {
 bool GfxRenderer::supportsAsyncRefresh() const { return !fadingFix && display.supportsAsyncRefresh(); }
 
 bool GfxRenderer::supportsAsyncGrayscaleBase() const { return !fadingFix && display.supportsAsyncGrayscaleBase(); }
+
+bool GfxRenderer::combinesGrayscaleBase() const { return display.combinesGrayscaleBase(); }
+
+void GfxRenderer::setReaderRefresh(const bool reading) const { display.setReaderRefresh(reading); }
 
 std::string GfxRenderer::truncatedText(const int fontId, const char* text, const int maxWidth,
                                        const EpdFontFamily::Style style) const {
@@ -3317,6 +3454,9 @@ size_t GfxRenderer::getBufferSize() const { return frameBufferSize; }
 // void GfxRenderer::grayscaleRevert() const { display.grayscaleRevert(); }
 
 void GfxRenderer::displayGrayscaleBase(HalDisplay::RefreshMode fallback, const bool turnOffScreen) const {
+#if defined(CROSSINK_READER_SD_PROFILE)
+  ReaderDisplayTiming readerTiming{readerDisplayCallMs};
+#endif
   absoluteGrayPlanes = false;
   display.displayGrayscaleBase(fallback, fadingFix || turnOffScreen);
 }
@@ -3346,6 +3486,9 @@ void GfxRenderer::copyGrayscaleLsbBuffers() const { display.copyGrayscaleLsbBuff
 void GfxRenderer::copyGrayscaleMsbBuffers() const { display.copyGrayscaleMsbBuffers(frameBuffer); }
 
 void GfxRenderer::displayGrayBuffer(const bool turnOffScreen) const {
+#if defined(CROSSINK_READER_SD_PROFILE)
+  ReaderDisplayTiming readerTiming{readerDisplayCallMs};
+#endif
 #if defined(CROSSINK_LANGUAGE_BENCHMARK)
   language_benchmark::DisplayScope timing;
 #endif
@@ -3599,6 +3742,9 @@ bool GfxRenderer::displayGrayscaleBaseAsync(HalDisplay::RefreshMode fallback) co
     displayGrayscaleBase(fallback);
     return false;
   }
+#if defined(CROSSINK_READER_SD_PROFILE)
+  ReaderDisplayTiming readerTiming{readerDisplayCallMs};
+#endif
   return display.displayGrayscaleBaseAsync(fallback);
 }
 

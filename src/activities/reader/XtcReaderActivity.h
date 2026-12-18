@@ -134,7 +134,8 @@ class XtcReaderActivity final : public Activity {
                              BookLoadingFeedback openingFeedback = {})
       : Activity("XtcReader", renderer, mappedInput),
         xtc(std::move(xtc)),
-        pagesUntilFullRefresh(initialRefreshCountdown),
+        pagesUntilFullRefresh(initialRefreshCountdown == std::numeric_limits<int>::max() ? 15
+                                                                                           : initialRefreshCountdown),
         skipRecentBookUpdateOnEntry(skipRecentBookUpdateOnEntry),
         openingFeedback(openingFeedback) {}
   void onEnter() override;

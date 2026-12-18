@@ -2,6 +2,7 @@
 
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
+#include <ImageOpsConfig.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <MemoryBudget.h>
@@ -14,6 +15,12 @@
 
 #include "Epub/converters/DirectPixelWriter.h"
 #include "Epub/converters/ImageDecoderFactory.h"
+
+#if CROSSPOINT_ACCELERATED_IMAGES
+#include <ImagePackedBand.h>
+
+#include "Epub/converters/PortraitImageWriter.h"
+#endif
 
 // Cache file format:
 // - uint16_t width
@@ -265,6 +272,38 @@ RetainedPxcEntry* prepareRetainedPxcEntry(const size_t pixelBytes) {
   return allocateRetainedPxcEntry(*empty, pixelBytes) ? empty : nullptr;
 }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+bool canReplayPackedRows(const GfxRenderer& renderer, const DirectPixelWriter& pixels, int x, int y, int width,
+                         int height) {
+  return !pixels.ditherBw && pixels.phyXStepX == 0 && (pixels.phyYStepX == 1 || pixels.phyYStepX == -1) &&
+         (pixels.phyXStepY == 1 || pixels.phyXStepY == -1) && x >= 0 && y >= 0 && width > 0 && height > 0 &&
+         x + width <= renderer.getScreenWidth() && y + height <= renderer.getScreenHeight();
+}
+
+void replayPackedRows(DirectPixelWriter& pixels, const imagePacked::BandRows& rows, int width, int x, int y) {
+  pixels.beginRow(y);
+  int start, end;
+  pixels.bandColRange(x, width, start, end);
+  if (start >= end) return;
+  const int byte = pixels.rowPhyXBase / 8;
+  const int localY = pixels.phyYBase + (x + start) * pixels.phyYStepX - pixels.originY;
+  imagePacked::drawBand(
+      rows, {width, start, end},
+      {pixels.fb + localY * pixels.displayWidthBytes + byte, pixels.displayWidthBytes * pixels.phyYStepX,
+       portraitImage::planeFor(pixels.mode), pixels.absolute},
+      imagePacked::WhitePixels::Replace);
+}
+
+int replayLane(const DirectPixelWriter& pixels, int y) { return (pixels.phyXBase + y * pixels.phyXStepY) & 7; }
+
+void replayStreamedRows(DirectPixelWriter& pixels, const uint8_t* input, int bytesPerRow, int count, int width, int x,
+                        int y) {
+  imagePacked::BandRows rows{};
+  for (int r = 0; r < count; ++r) rows[replayLane(pixels, y + r)] = input + static_cast<size_t>(r) * bytesPerRow;
+  replayPackedRows(pixels, rows, width, x, y);
+}
+#endif
+
 bool renderCachedPixels(GfxRenderer& renderer, const uint8_t* pixels, const uint16_t cachedWidth,
                         const uint16_t cachedHeight, const int x, const int y, const bool imageGrayscale) {
   if (!pixels) return false;
@@ -274,7 +313,19 @@ bool renderCachedPixels(GfxRenderer& renderer, const uint8_t* pixels, const uint
   const int bytesPerRow = (cachedWidth + 3) / 4;
   DirectPixelWriter pw;
   pw.init(renderer, imageGrayscale);
+#if CROSSPOINT_ACCELERATED_IMAGES
+  const bool packed = canReplayPackedRows(renderer, pw, x, y, cachedWidth, cachedHeight);
+#endif
   for (int row = clip.y0; row < clip.y1; ++row) {
+#if CROSSPOINT_ACCELERATED_IMAGES
+    if (packed) {
+      const int count = portraitImage::batchRows(pw, y + row, clip.y1 - row);
+      replayStreamedRows(pw, pixels + static_cast<size_t>(row) * bytesPerRow, bytesPerRow, count, cachedWidth, x,
+                         y + row);
+      row += count - 1;
+      continue;
+    }
+#endif
     const uint8_t* rowBuffer = pixels + static_cast<size_t>(row) * bytesPerRow;
     pw.beginRow(y + row);
     for (int col = clip.x0; col < clip.x1; ++col) {
@@ -376,11 +427,20 @@ bool renderFromCache(GfxRenderer& renderer, const std::string& cachePath, int x,
     return false;
   }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  const bool packed = canReplayPackedRows(renderer, pw, x, y, cachedWidth, cachedHeight);
+#endif
   int rowsInBuffer = 0;
   int bufferRow = 0;
   for (int row = clip.y0; row < clip.y1; row++) {
     if (bufferRow >= rowsInBuffer) {
-      const int toRead = (clip.y1 - row < rowsPerRead) ? (clip.y1 - row) : rowsPerRead;
+      int toRead = (clip.y1 - row < rowsPerRead) ? (clip.y1 - row) : rowsPerRead;
+#if CROSSPOINT_ACCELERATED_IMAGES
+      if (packed && toRead >= 8 && toRead < clip.y1 - row) {
+        const int first = portraitImage::batchRows(pw, y + row, 8);
+        toRead = first + ((toRead - first) & ~7);
+      }
+#endif
       const size_t bytes = (size_t)toRead * bytesPerRowInt;
       if (cacheFile.read(readBuffer, bytes) != static_cast<int>(bytes)) {
         LOG_ERR("IMG", "Cache read error at row %d", row);
@@ -392,6 +452,16 @@ bool renderFromCache(GfxRenderer& renderer, const std::string& cachePath, int x,
       bufferRow = 0;
     }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+    if (packed) {
+      const int count = portraitImage::batchRows(pw, y + row, rowsInBuffer - bufferRow);
+      replayStreamedRows(pw, readBuffer + static_cast<size_t>(bufferRow) * bytesPerRowInt, bytesPerRowInt, count,
+                         cachedWidth, x, y + row);
+      bufferRow += count;
+      row += count - 1;
+      continue;
+    }
+#endif
     const uint8_t* rowBuffer = readBuffer + (size_t)bufferRow * bytesPerRowInt;
     bufferRow++;
 

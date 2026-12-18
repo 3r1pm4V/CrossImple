@@ -1,6 +1,7 @@
 #include "SleepActivity.h"
 
 #include <BitmapHelpers.h>
+#include <BmpToBmpConverter.h>
 #include <BoardConfig.h>
 #include <Epub.h>
 #include <FontCacheManager.h>
@@ -43,6 +44,7 @@
 #include "SleepCollage.h"
 #include "SleepCoverAssets.h"
 #include "activities/reader/ReaderUtils.h"
+#include "components/themes/editorial/EditorialTheme.h"
 #include "components/UITheme.h"
 #include "components/themes/dashboard/DashboardTheme.h"
 #if defined(CROSSINK_NOEL_EDITION)
@@ -705,35 +707,92 @@ bool SleepActivity::rendersBeforeExit() const {
   }
 }
 
-void SleepActivity::renderCustomSleepScreen() const {
-  const auto renderSelection = [this](const SleepImageSelection& selection) {
-    FsFile file;
-    if (!Storage.openFileForRead("SLP", selection.path, file)) {
-      LOG_ERR("SLP", "Failed to open custom sleep image: %s", selection.path.c_str());
-      return false;
-    }
+bool SleepActivity::renderCustomSleepBmp(const std::string& path) const {
+  FsFile file;
+  if (!Storage.openFileForRead("SLP", path, file)) {
+    LOG_ERR("SLP", "Failed to open custom sleep image: %s", path.c_str());
+    return false;
+  }
 
-    LOG_INF("SLP", "Loading custom sleep image: %s", selection.path.c_str());
-    // Use image-specific gray levels only when the panel accepts complete planes.
-    Bitmap bitmap(
-        file, true,
-        imageToneProfile(renderer.supportsAbsoluteGrayscale() && useGrayscaleSleepCover() &&
-                         BoardConfig::ACTIVE.displayController != BoardConfig::DisplayController::UC8279));
-    const BmpReaderError parseResult = bitmap.parseHeaders();
-    if (parseResult != BmpReaderError::Ok) {
-      LOG_ERR("SLP", "Failed to parse custom sleep BMP %s: %s", selection.path.c_str(),
-              Bitmap::errorToString(parseResult));
-      file.close();
-      return false;
-    }
+  LOG_INF("SLP", "Loading custom sleep image: %s", path.c_str());
+  const bool useImageLevels = renderer.supportsAbsoluteGrayscale() && useGrayscaleSleepCover() &&
+                              BoardConfig::ACTIVE.displayController != BoardConfig::DisplayController::UC8279;
+  const ImageToneProfile toneProfile = imageToneProfile(useImageLevels);
 
-    const bool success = renderBitmapSleepScreen(bitmap);
+  Bitmap source(file, false, toneProfile);
+  const BmpReaderError parseResult = source.parseHeaders();
+  if (parseResult != BmpReaderError::Ok) {
+    LOG_ERR("SLP", "Failed to parse custom sleep BMP %s: %s", path.c_str(), Bitmap::errorToString(parseResult));
+    file.close();
+    return false;
+  }
+
+  const int screenW = renderer.getScreenWidth();
+  const int screenH = renderer.getScreenHeight();
+  const bool forceOneBit = useOneBitBookCover();
+  const bool screenReady = source.getWidth() == screenW && source.getHeight() == screenH &&
+                           source.hasNativePalette() && (!forceOneBit || source.is1Bit());
+  if (screenReady) {
+    // Native-palette screen-ready BMPs must preserve their exact 0/85/170/255 levels without
+    // a second adjustPixel() pass that washes out midtones.
+    if (toneProfile != ImageToneProfile::Even) {
+      Bitmap linearSource(file, false, ImageToneProfile::Even);
+      if (linearSource.parseHeaders() == BmpReaderError::Ok) {
+        const bool success = renderBitmapSleepScreen(linearSource);
+        file.close();
+        return success;
+      }
+    }
+    const bool success = renderBitmapSleepScreen(source);
     file.close();
     return success;
-  };
+  }
 
+  const bool crop = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
+  const std::string key = path + '|' + std::to_string(file.size()) + '|' + std::to_string(file.modificationTime()) +
+                          '|' + std::to_string(screenW) + 'x' + std::to_string(screenH) + (crop ? "|c" : "|f") +
+                          (forceOneBit ? "|1" : "|2") + (toneProfile == ImageToneProfile::Even ? "|e" : "|l") +
+                          (source.hasNativePalette() ? "|n" : "") + "|v2";
+  const std::string cachePath = "/.crosspoint/sleep_" + std::to_string(std::hash<std::string>{}(key)) + ".bmp";
+  if (!Storage.exists(cachePath.c_str())) {
+    Storage.mkdir("/.crosspoint");
+    const std::string tmpPath = cachePath + ".tmp";
+    FsFile out;
+    bool ok = Storage.openFileForWrite("SLP", tmpPath, out) &&
+              BmpToBmpConverter::bmpFileToBmpStream(file, out, screenW, screenH, crop, toneProfile, forceOneBit);
+    if (out.isOpen()) ok = out.close() && ok;
+    ok = ok && Storage.rename(tmpPath.c_str(), cachePath.c_str());
+    if (!ok) Storage.remove(tmpPath.c_str());
+  }
+
+  FsFile cached;
+  if (Storage.openFileForRead("SLP", cachePath, cached)) {
+    // Cached BMP is already dithered/tone-mapped; decode with Even so Bitmap::readNextRow()
+    // maps 0/85/170/255 -> 0/1/2/3 linearly instead of applying adjustPixel() a second time.
+    Bitmap bitmap(cached, false, ImageToneProfile::Even);
+    if (bitmap.parseHeaders() == BmpReaderError::Ok) {
+      file.close();
+      const bool success = renderBitmapSleepScreen(bitmap);
+      cached.close();
+      return success;
+    }
+    cached.close();
+    Storage.remove(cachePath.c_str());
+  }
+
+  LOG_ERR("SLP", "Sleep image conversion failed; drawing %s directly", path.c_str());
+  if (source.rewindToData() != BmpReaderError::Ok) {
+    file.close();
+    return false;
+  }
+  const bool success = renderBitmapSleepScreen(source);
+  file.close();
+  return success;
+}
+
+void SleepActivity::renderCustomSleepScreen() const {
   const auto tryRenderSelection = [&](const SleepImageSelection& image) {
-    const bool displayed = renderSelection(image);
+    const bool displayed = renderCustomSleepBmp(image.path);
     ImageFolderIndex::recordSleepAttempt(image.rotation, displayed);
     return displayed;
   };
@@ -757,20 +816,10 @@ void SleepActivity::renderCustomSleepScreen() const {
 
   // Look for sleep.bmp on the root of the sd card to determine if we should
   // render a custom sleep screen instead of the default.
-  FsFile file;
-  if (Storage.openFileForRead("SLP", "/sleep.bmp", file)) {
-    Bitmap bitmap(
-        file, true,
-        imageToneProfile(renderer.supportsAbsoluteGrayscale() && useGrayscaleSleepCover() &&
-                         BoardConfig::ACTIVE.displayController != BoardConfig::DisplayController::UC8279));
-    if (bitmap.parseHeaders() == BmpReaderError::Ok) {
-      const bool success = renderBitmapSleepScreen(bitmap);
-      file.close();
-      if (success) return;
-    }
+  if (Storage.exists("/sleep.bmp") && renderCustomSleepBmp("/sleep.bmp")) {
+    return;
   }
 
-  file.close();
   renderDefaultSleepScreen();
 }
 
@@ -872,7 +921,9 @@ bool SleepActivity::renderBitmapSleepScreen(Bitmap& bitmap) const {
 
   const bool hasGreyscale = bitmap.hasGreyscale() && useGrayscaleSleepCover() && renderer.supportsGrayscale();
   const bool absolute = renderer.supportsAbsoluteGrayscale();
-  const bool direct = absolute && renderer.supportsDirectGrayscale();
+  // X4 Classic uses XTH4 LUTs without an X4 Pro direct-image voltage packet, so it needs
+  // the B/W HALF_REFRESH base pass (Absolute mode) before the grayscale planes.
+  const bool direct = absolute && renderer.supportsDirectGrayscale() && !BoardConfig::isX4Classic();
 
   // Direct grayscale consumes only the two complete gray planes. Other modes
   // still need the B/W base, so only Direct can skip this extra image decode.
@@ -1005,7 +1056,7 @@ void SleepActivity::renderCollageSleepScreen() const {
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight();
   library::LibraryIndexFile libraryIndex;
-  const bool hasLibraryCount = libraryIndex.open(library::libraryIndexPath());
+  libraryIndex.open(library::libraryIndexPath());
   const uint16_t bookCount = libraryIndex.bookCount();
   libraryIndex.close();
 
@@ -1022,64 +1073,18 @@ void SleepActivity::renderCollageSleepScreen() const {
   }
   SleepCollage::drawBackground(renderer, bookCount);
 
-  const int heroWidth = width * 43 / 100;
-  const int heroHeight = height * 37 / 100;
-  const int heroCenterY = height * 43 / 100;
-  if (!SleepCollage::drawHero(renderer, cover, width / 2, heroCenterY, heroWidth, heroHeight)) {
-    const int x = (width - heroWidth) / 2 - 4;
-    const int y = heroCenterY - heroHeight / 2 - 4;
-    renderer.fillRect(x, y, heroWidth + 8, heroHeight + 8, false);
-    renderer.drawRect(x, y, heroWidth + 8, heroHeight + 8, 1, true);
-    renderer.drawImage(Logo120, (width - 120) / 2, heroCenterY - 60, 120, 120);
+  const int heroWidth = width * 48 / 100;
+  const int heroHeight = height * 40 / 100;
+  const int heroCenterX = width / 2 + width / 40;
+  const int heroCenterY = height * 48 / 100;
+  if (!SleepCollage::drawHero(renderer, cover, heroCenterX, heroCenterY, heroWidth, heroHeight)) {
+    const int x = heroCenterX - heroWidth / 2;
+    const int y = heroCenterY - heroHeight / 2;
+    renderer.fillRect(x, y, heroWidth, heroHeight, false);
+    renderer.drawRect(x, y, heroWidth, heroHeight, 1, true);
+    renderer.drawImage(Logo120, heroCenterX - 60, heroCenterY - 60, 120, 120);
   }
 
-  const int margin = width / 18;
-  const int cardWidth = width - 2 * margin;
-  constexpr int inset = 12;
-  const int rowHeight = renderer.getLineHeight(UI_10_FONT_ID);
-  const int taglineHeight = renderer.getLineHeight(SMALL_FONT_ID);
-  const int topRowH = std::max(rowHeight, taglineHeight + 8) + 6;
-  const int cardHeight = inset + topRowH + taglineHeight + 16;
-  const int cardY = height - cardHeight - height / 28;
-  renderer.fillRect(margin, cardY, cardWidth, cardHeight, false);
-  renderer.drawRect(margin, cardY, cardWidth, cardHeight, 1, true);
-
-  const float progress = path.empty() ? -1.0f : RecentBookProgress::loadPercent(book);
-  char badge[64] = {0};
-  if (progress >= 0.0f && hasLibraryCount) {
-    char booksPart[48];
-    std::snprintf(booksPart, sizeof(booksPart), tr(STR_SLEEP_COLLAGE_BOOKS_FORMAT), static_cast<unsigned>(bookCount));
-    std::snprintf(badge, sizeof(badge), "%d%% · %s", static_cast<int>(std::clamp(progress, 0.0f, 100.0f) + 0.5f),
-                  booksPart);
-  } else if (progress >= 0.0f) {
-    std::snprintf(badge, sizeof(badge), "%d%%", static_cast<int>(std::clamp(progress, 0.0f, 100.0f) + 0.5f));
-  } else if (hasLibraryCount) {
-    std::snprintf(badge, sizeof(badge), tr(STR_SLEEP_COLLAGE_BOOKS_FORMAT), static_cast<unsigned>(bookCount));
-  }
-
-  const int badgeWidth = badge[0] ? (renderer.getTextWidth(SMALL_FONT_ID, badge) + 18) : 0;
-  const int titleMaxW = cardWidth - 2 * inset - (badgeWidth > 0 ? badgeWidth + 10 : 0);
-  if (titleMaxW > 0) {
-    const auto title = renderer.truncatedText(
-        UI_10_FONT_ID, book.title.empty() ? tr(STR_SLEEP_COLLAGE) : book.title.c_str(), titleMaxW, EpdFontFamily::BOLD);
-    renderer.drawText(UI_10_FONT_ID, margin + inset, cardY + inset / 2 + (topRowH - rowHeight) / 2, title.c_str(), true,
-                      EpdFontFamily::BOLD);
-  }
-
-  if (badge[0]) {
-    const int badgeX = margin + cardWidth - inset - badgeWidth;
-    const int badgeY = cardY + inset / 2 + (topRowH - taglineHeight - 6) / 2;
-    const int badgeH = taglineHeight + 6;
-    renderer.fillRect(badgeX, badgeY, badgeWidth, badgeH, false);
-    renderer.drawRect(badgeX, badgeY, badgeWidth, badgeH, 1, true);
-    renderer.drawText(SMALL_FONT_ID, badgeX + 9, badgeY + 3, badge);
-  }
-
-  const int dividerY = cardY + inset / 2 + topRowH + 2;
-  renderer.drawLine(margin + inset, dividerY, margin + cardWidth - inset, dividerY);
-
-  const auto tagline = renderer.truncatedText(SMALL_FONT_ID, tr(STR_SLEEP_COLLAGE_TAGLINE), cardWidth - 2 * inset);
-  renderer.drawCenteredText(SMALL_FONT_ID, dividerY + 6, tagline.c_str());
   renderer.displayBuffer(sleepRefreshMode(), TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
   renderer.setOrientation(savedOrientation);
 }
@@ -1098,10 +1103,14 @@ void SleepActivity::renderMinimalSleepScreen() const {
 
   const BookReadingStats bookStats = loadBookStatsForPath(path);
   const float progressPercent = RecentBookProgress::loadPercent(book);
-  MinimalTheme theme;
-  theme.drawSleepScreen(renderer, book,
-                        BookStatsTracking::isEnabled(bookStatsCachePathFor(path)) ? &bookStats : nullptr,
-                        progressPercent, sleepCoverFilterInvertsGeneratedScreen());
+  if (static_cast<CrossPointSettings::UI_THEME>(SETTINGS.uiTheme) == CrossPointSettings::UI_THEME::EDITORIAL) {
+    EditorialTheme().drawSleepScreen(renderer, book, progressPercent, sleepCoverFilterInvertsGeneratedScreen());
+  } else {
+    MinimalTheme theme;
+    theme.drawSleepScreen(renderer, book,
+                          BookStatsTracking::isEnabled(bookStatsCachePathFor(path)) ? &bookStats : nullptr,
+                          progressPercent, sleepCoverFilterInvertsGeneratedScreen());
+  }
   renderer.displayBuffer(sleepRefreshMode(), TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
 }
 

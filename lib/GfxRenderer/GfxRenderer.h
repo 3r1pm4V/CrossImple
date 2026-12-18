@@ -50,6 +50,9 @@ class GfxRenderer {
   };
 
  private:
+#if defined(CROSSINK_READER_SD_PROFILE)
+  mutable uint32_t readerDisplayCallMs = 0;
+#endif
   ScreenInsets viewableInsets;
   static constexpr size_t BW_BUFFER_CHUNK_SIZE = 8000;  // 8KB chunks to allow for non-contiguous memory
 
@@ -84,6 +87,9 @@ class GfxRenderer {
   // operate on a caller-owned scratch holding one horizontal band of physical
   // rows [_stripY0, _stripY0 + _stripRows) instead of the shared framebuffer.
   mutable uint8_t* _stripBuf = nullptr;
+#ifdef BOARD_HAS_PSRAM
+  mutable uint8_t* grayPairMsb_ = nullptr;
+#endif
   mutable int _stripY0 = 0;
   mutable int _stripRows = 0;
   mutable bool _stripActive = false;
@@ -144,7 +150,7 @@ class GfxRenderer {
   // physical row with head-mask / middle memset / tail-mask byte writes — no
   // per-pixel rotation, no per-pixel RMW.
   template <Color color>
-  void fillRectImpl(int x, int y, int width, int height) const;
+  void fillRectImpl(int x, int y, int width, int height, uint8_t* planeTarget = nullptr) const;
 
  public:
   explicit GfxRenderer(HalDisplay& halDisplay)
@@ -229,11 +235,17 @@ class GfxRenderer {
   // support. See HalDisplay::displayBufferAsync for the baseline contract.
   void displayBufferAsync(HalDisplay::RefreshMode refreshMode = HalDisplay::FAST_REFRESH) const;
   void waitRefreshComplete() const;
+#if defined(CROSSINK_READER_SD_PROFILE)
+  void resetReaderDisplayTiming() const { readerDisplayCallMs = 0; }
+  uint32_t getReaderDisplayCallMs() const { return readerDisplayCallMs; }
+#endif
   // True when displayBufferAsync() genuinely overlaps: panel defers and
   // fadingFix isn't forcing the blocking path. Callers can skip overlap
   // scaffolding (e.g. whole-plane grayscale buffers) when false.
   bool supportsAsyncRefresh() const;
   bool supportsAsyncGrayscaleBase() const;
+  bool combinesGrayscaleBase() const;
+  void setReaderRefresh(bool reading) const;
   bool supportsDeferredGrayscaleBase() const;
   bool displayGrayscaleBaseAsync(HalDisplay::RefreshMode fallback) const;
   void copyGrayscalePlanes(const uint8_t* lsb, const uint8_t* msb) const;
@@ -249,6 +261,10 @@ class GfxRenderer {
   }
 
   void beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const;
+#ifdef BOARD_HAS_PSRAM
+  void beginGrayPairTarget(uint8_t* lsb, uint8_t* msb, int rows) const;
+  bool hasGrayPairTarget() const { return grayPairMsb_ != nullptr; }
+#endif
   void endStripTarget() const;
   bool glyphIntersectsStrip(int x0, int y0, int x1, int y1) const;
   bool isStripTargetActive() const { return _stripActive; }
@@ -258,7 +274,7 @@ class GfxRenderer {
 
   // Drawing
   bool isPixelBlack(int x, int y) const;
-  void drawPixel(int x, int y, bool state = true) const;
+  void drawPixel(int x, int y, bool state = true, bool msbOnly = false) const;
   // Unscaled glyphs share one clipped, orientation-aware rasterizer.
   void drawGlyphBitmap(const uint8_t* bitmap, int width, int height, const glyphBitmap::Frame& frame, bool twoBit,
                        RenderMode mode, bool state) const;
@@ -383,6 +399,14 @@ class GfxRenderer {
   // Grayscale functions
   void setRenderMode(RenderMode mode);
   bool grayPlanesAreAbsolute() const { return absoluteGrayPlanes; }
+  bool getTextClip(int& left, int& top, int& right, int& bottom) const {
+    if (!textClipActive_) return false;
+    left = textClipLeft_;
+    top = textClipTop_;
+    right = textClipRight_;
+    bottom = textClipBottom_;
+    return true;
+  }
   bool supportsGrayscale() const;
   bool supportsAbsoluteGrayscale() const;
   bool displayAbsoluteGrayscaleBase(HalDisplay::RefreshMode fallback = HalDisplay::HALF_REFRESH) const;

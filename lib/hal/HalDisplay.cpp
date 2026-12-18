@@ -28,7 +28,7 @@ HalDisplay::HalDisplay() : einkDisplay(EPD_SCLK, EPD_MOSI, EPD_CS, EPD_DC, EPD_R
 HalDisplay::~HalDisplay() {}
 
 void HalDisplay::startBegin() {
-#if !defined(SIMULATOR) && (FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_METALIO_EINK4)
+#if !defined(SIMULATOR) && (FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_METALIO_EINK4)
   if (hardwareReady || beginDone) return;
   beginDone = xSemaphoreCreateBinaryStatic(&beginDoneStorage);
   // Initialization uses a temporary 6 KiB stack; it is returned before rendering.
@@ -163,6 +163,12 @@ HalDisplay::GrayscaleCapabilities HalDisplay::grayscaleCapabilities(GrayscaleMod
 
 bool HalDisplay::supportsAsyncGrayscaleBase() const { return grayscaleCapabilities().asyncBase; }
 
+bool HalDisplay::combinesGrayscaleBase() const {
+  return grayscaleCapabilities().base == freeink::GrayscaleBase::Combined;
+}
+
+void HalDisplay::setReaderRefresh(const bool reading) { einkDisplay.setReaderRefresh(reading); }
+
 bool HalDisplay::displayGrayscaleBase(GrayscaleMode mode, RefreshMode fallback, bool turnOffScreen) {
   HalSpiBus::Lock spiLock;
   applyX3HalfRefreshResync(fallback);
@@ -177,6 +183,11 @@ void HalDisplay::refreshDisplay(HalDisplay::RefreshMode mode, bool turnOffScreen
 }
 
 bool HalDisplay::isInverted() const { return einkDisplay.isInverted(); }
+
+void HalDisplay::powerOffBetweenFrames() {
+  HalSpiBus::Lock spiLock;
+  einkDisplay.powerOffBetweenFrames();
+}
 
 void HalDisplay::deepSleep() {
   HalSpiBus::Lock spiLock;

@@ -14,6 +14,7 @@
 #include "activities/ScreenTransitionRefresh.h"
 #include "util/ButtonNavigator.h"
 
+class HalFile;
 struct Rect;
 
 // JSON schema version of the fonts.json manifest. The canonical version for
@@ -151,6 +152,7 @@ class FontDownloadActivity : public Activity {
 
   void onWifiSelectionComplete(bool success);
   bool fetchAndParseManifest();
+  bool parseManifest(HalFile& manifestFile);
   bool internManifestString(const char* text, const char*& out);
   bool rebuildListItems();
   const SdCardFontFamilyInfo* findInstalledFamilyCandidate(const char* familyName) const;

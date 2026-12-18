@@ -712,6 +712,108 @@ void MinimalTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, cons
   renderer.setOrientation(origOrientation);
 }
 
+namespace {
+void drawDockReadPlayIcon(const GfxRenderer& renderer, const int x, const int y, const bool black) {
+  // 32x32 solid play triangle representing "Read / Continue Reading"
+  for (int dx = 0; dx <= 16; ++dx) {
+    const int halfH = ((16 - dx) * 9) / 16;
+    renderer.fillRect(x + 8 + dx, y + 16 - halfH, 1, halfH * 2 + 1, black);
+  }
+}
+
+void drawDockMenuHamburgerIcon(const GfxRenderer& renderer, const int x, const int y, const bool black) {
+  // 32x32 hamburger menu icon
+  for (int i = 0; i < 3; ++i) {
+    renderer.fillRect(x + 4, y + 7 + i * 8, 24, 3, black);
+  }
+}
+
+void drawDockBookIcon(const GfxRenderer& renderer, const int x, const int y, const bool black) {
+  // 32x32 open book outline
+  renderer.drawRoundedRect(x + 4, y + 5, 12, 22, 2, 2, black);
+  renderer.drawRoundedRect(x + 16, y + 5, 12, 22, 2, 2, black);
+  renderer.fillRect(x + 7, y + 10, 6, 2, black);
+  renderer.fillRect(x + 7, y + 15, 6, 2, black);
+  renderer.fillRect(x + 19, y + 10, 6, 2, black);
+  renderer.fillRect(x + 19, y + 15, 6, 2, black);
+}
+
+void drawDockSettingsGearIcon(const GfxRenderer& renderer, const int x, const int y, const bool black) {
+  // 32x32 clean gear icon with connected teeth
+  renderer.drawRoundedRect(x + 8, y + 8, 16, 16, 3, 7, black);
+  renderer.drawRoundedRect(x + 12, y + 12, 8, 8, 2, 4, black);
+  renderer.fillRect(x + 13, y + 4, 6, 4, black);
+  renderer.fillRect(x + 13, y + 24, 6, 4, black);
+  renderer.fillRect(x + 4, y + 13, 4, 6, black);
+  renderer.fillRect(x + 24, y + 13, 4, 6, black);
+  renderer.fillRect(x + 7, y + 7, 4, 4, black);
+  renderer.fillRect(x + 21, y + 7, 4, 4, black);
+  renderer.fillRect(x + 7, y + 21, 4, 4, black);
+  renderer.fillRect(x + 21, y + 21, 4, 4, black);
+}
+}  // namespace
+
+void MinimalTheme::drawHomeBottomDock(const GfxRenderer& renderer, const Rect& dockRect, const int selectedSlot,
+                                      const bool hasRecentBook, const bool inverted, const bool registerTouch) {
+  const Color bgColor = inverted ? Color::Black : Color::White;
+  const Color fgColor = inverted ? Color::White : Color::Black;
+  const bool fg = !inverted;
+
+  renderer.fillRoundedRect(dockRect.x, dockRect.y, dockRect.width, dockRect.height, 14, bgColor);
+  renderer.drawRoundedRect(dockRect.x, dockRect.y, dockRect.width, dockRect.height, 1, 14, fg);
+
+  const int slotW = dockRect.width / 4;
+  constexpr int kIconSize = 32;
+  for (int slot = 0; slot < 4; ++slot) {
+    const int sx = dockRect.x + slot * slotW;
+    const bool enabled = (slot != 3 || hasRecentBook);
+    const bool selected = enabled && (selectedSlot == slot);
+    if (selected) {
+      renderer.fillRoundedRect(sx + 8, dockRect.y + 5, slotW - 16, dockRect.height - 10, 10, fgColor);
+    }
+
+    const bool iconBlack = selected ? !fg : fg;
+    const int iconX = sx + (slotW - kIconSize) / 2;
+    const int iconY = dockRect.y + (dockRect.height - kIconSize) / 2;
+
+    switch (slot) {
+      case 0:
+        drawDockMenuHamburgerIcon(renderer, iconX, iconY, iconBlack);
+        break;
+      case 1:
+        drawDockBookIcon(renderer, iconX, iconY, iconBlack);
+        break;
+      case 2:
+        drawDockSettingsGearIcon(renderer, iconX, iconY, iconBlack);
+        break;
+      case 3:
+      default:
+        if (hasRecentBook) {
+          drawDockReadPlayIcon(renderer, iconX, iconY, iconBlack);
+        }
+        break;
+    }
+
+    if (registerTouch && gpio.hasTouch() && enabled) {
+      TouchRegistry::getInstance().add(Rect{sx, dockRect.y, slotW, dockRect.height}, slot, TouchRegistry::Button);
+    }
+  }
+}
+
+void MinimalTheme::drawDefaultHomeBottomDock(const GfxRenderer& renderer, const int selectedSlot,
+                                             const bool hasRecentBook) {
+  int safeTop = 0, safeRight = 0, safeBottom = 0, safeLeft = 0;
+  renderer.getOrientedViewableTRBL(&safeTop, &safeRight, &safeBottom, &safeLeft);
+  const int screenW = std::max(1, renderer.getScreenWidth() - safeLeft - safeRight);
+  const int screenH = std::max(1, renderer.getScreenHeight() - safeTop - safeBottom);
+  constexpr int kDockH = 48;
+  constexpr int kDockBottomPad = 6;
+  constexpr int kDockSidePad = 16;
+  const Rect dockRect{safeLeft + kDockSidePad, safeTop + screenH - kDockH - kDockBottomPad,
+                      std::max(120, screenW - kDockSidePad * 2), kDockH};
+  drawHomeBottomDock(renderer, dockRect, selectedSlot, hasRecentBook, false, true);
+}
+
 void MinimalTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std::vector<RecentBook>& recentBooks,
                                        int selectorIndex, bool& coverRendered, bool& coverBufferStored,
                                        bool& bufferRestored, const std::function<bool()>& storeCoverBuffer,

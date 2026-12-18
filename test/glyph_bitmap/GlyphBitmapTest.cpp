@@ -50,6 +50,7 @@ void compare(int orientation, int rotation, bool twoBit, Plane plane, bool state
   // Nonuniform background and guards verify transparent pixels and all off-band bytes.
   std::vector<uint8_t> expected(rows * STRIDE + 32);
   for (size_t i = 0; i < expected.size(); ++i) expected[i] = static_cast<uint8_t>(i * 53 + 0xa5);
+  const auto background = expected;
   auto actual = expected;
   for (int gy = 0; gy < height; ++gy) {
     for (int gx = 0; gx < width; ++gx) {
@@ -89,6 +90,21 @@ void compare(int orientation, int rotation, bool twoBit, Plane plane, bool state
       actual.data() + 16, PANEL_WIDTH, STRIDE, originY, rows, {px, py, xx - px, xy - py, yx - px, yy - py}};
   glyphBitmap::draw(bitmap.data(), width, height, twoBit, plane, state, target, local);
   EXPECT_EQ(expected, actual);
+
+  if (plane == Plane::GrayMSB) return;
+  auto pairedLsb = background;
+  auto pairedMsb = background;
+  auto expectedMsb = background;
+  auto planeTarget = target;
+  planeTarget.buffer = pairedLsb.data() + 16;
+  const bool absolute = plane == Plane::BW;
+  glyphBitmap::drawGrayPair(bitmap.data(), width, height, twoBit, absolute, state, planeTarget, pairedMsb.data() + 16,
+                            local);
+  planeTarget.buffer = expectedMsb.data() + 16;
+  glyphBitmap::draw(bitmap.data(), width, height, twoBit, absolute ? Plane::BW : Plane::GrayMSB, state, planeTarget,
+                    local);
+  EXPECT_EQ(expected, pairedLsb);
+  EXPECT_EQ(expectedMsb, pairedMsb);
 }
 }  // namespace
 

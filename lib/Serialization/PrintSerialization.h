@@ -61,6 +61,8 @@ class BufferedFilePrint : public Print {
     return ok;
   }
 
+  size_t position() const { return file.position() + fill; }
+
  private:
   void flushBuffer() {
     if (fill == 0 || !ok) return;

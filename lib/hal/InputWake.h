@@ -22,6 +22,8 @@ class InputWake {
   // X3/X4 ADC ladders use short raw checks against the last decoded state,
   // without running the full reader loop or consuming input/gesture events.
   static bool wait(uint32_t timeoutMs, InputManager& input);
+  // Returns false when the caller should use the normal input wait instead.
+  static bool tryLightSleep(uint32_t timeoutMs, bool& inputWake);
 
   // Start after board setup and wake verification. A button-only SDK decoder
   // keeps capturing while the UI is busy; touch remains main-loop owned.

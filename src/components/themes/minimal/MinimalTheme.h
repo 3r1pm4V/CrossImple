@@ -13,7 +13,7 @@ constexpr ThemeMetrics makeValues() {
   ThemeMetrics v = LyraMetrics::values;
   v.homeTopPadding = 50;
   v.homeCoverHeight = 583;
-  v.homeCoverTileHeight = 690;
+  v.homeCoverTileHeight = 684;
   v.homeRecentBooksCount = 1;
   v.homeContinueReadingInMenu = false;
   v.homeMenuTopOffset = 0;
@@ -58,6 +58,9 @@ class MinimalTheme : public LyraTheme {
                 bool showSelection = true) const override;
   void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3, const char* btn4,
                        bool allowInvertedText = false) const override;
+  static void drawHomeBottomDock(const GfxRenderer& renderer, const Rect& dockRect, int selectedSlot,
+                                 bool hasRecentBook, bool inverted = false, bool registerTouch = true);
+  static void drawDefaultHomeBottomDock(const GfxRenderer& renderer, int selectedSlot, bool hasRecentBook);
   void drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std::vector<RecentBook>& recentBooks,
                            int selectorIndex, bool& coverRendered, bool& coverBufferStored, bool& bufferRestored,
                            const std::function<bool()>& storeCoverBuffer, const BookReadingStats* stats = nullptr,

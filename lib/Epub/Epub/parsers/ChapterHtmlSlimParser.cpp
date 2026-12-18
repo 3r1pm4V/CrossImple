@@ -8,6 +8,9 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <MemoryBudget.h>
+#if FREEINK_MCU_S3 && !defined(SIMULATOR)
+#include <PoolBudget.h>
+#endif
 #include <UniqueCodepointSet.h>
 #include <Utf8.h>
 #include <XmlParserUtils.h>
@@ -4417,6 +4420,12 @@ void ChapterHtmlSlimParser::prewarmSectionAdvanceTable(FsFile& file) const {
 }
 
 bool ChapterHtmlSlimParser::prewarmSectionAdvanceStep() {
+#if FREEINK_MCU_S3 && !defined(SIMULATOR)
+  if (parseHtmlInPsram_) {
+    advancePrewarmPending_ = false;
+    return false;
+  }
+#endif
   if (!advancePrewarmPending_ || !activeParser) {
     return false;
   }
@@ -4500,7 +4509,10 @@ void ChapterHtmlSlimParser::releaseInputFile() {
   if (!parseFile_) {
     return;
   }
-  parseFileOffset_ = parseFile_.position();
+#if FREEINK_MCU_S3 && !defined(SIMULATOR)
+  if (!parseHtmlInPsram_)
+#endif
+    parseFileOffset_ = parseFile_.position();
   parseFile_.close();
 }
 
@@ -4639,6 +4651,28 @@ bool ChapterHtmlSlimParser::beginParse() {
   advancePrewarm_.reset();
   advancePrewarmPending_ = deferAdvancePrewarm_;
   if (!deferAdvancePrewarm_) prewarmSectionAdvanceTable(parseFile_);
+#if FREEINK_MCU_S3 && !defined(SIMULATOR)
+  constexpr size_t maxResidentHtml = 2 * 1024 * 1024;
+  if (BoardConfig::isX4Classic() && parseFileSize_ > PARSE_BUFFER_SIZE && parseFileSize_ <= maxResidentHtml &&
+      MemoryBudget::canAllocatePsram(parseFileSize_)) {
+    parseHtmlInPsram_ = makePsramByteBufferNoThrow(parseFileSize_);
+    if (parseHtmlInPsram_) {
+      bool loaded = parseFile_.seek(0);
+      for (size_t offset = 0; loaded && offset < parseFileSize_;) {
+        if (cancelInputRead_ && cancelInputRead_(cancelInputContext_)) {
+          abortParse();
+          return false;
+        }
+        constexpr size_t readBatch = 64 * 1024;
+        const size_t size = std::min(readBatch, parseFileSize_ - offset);
+        loaded = parseFile_.read(parseHtmlInPsram_.get() + offset, size) == static_cast<int>(size);
+        offset += size;
+      }
+      if (!loaded) parseHtmlInPsram_.reset();
+      parseFile_.close();  // Reopen at the original offset if streaming fallback is needed.
+    }
+  }
+#endif
   return true;
 }
 
@@ -4647,7 +4681,11 @@ ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
     LOG_ERR("EHP", "parseStep called without an active parser");
     return ParseStatus::Error;
   }
-  if (!ensureInputFileOpen()) {
+  const uint8_t* residentHtml = nullptr;
+#if FREEINK_MCU_S3 && !defined(SIMULATOR)
+  residentHtml = parseHtmlInPsram_.get();
+#endif
+  if (!residentHtml && !ensureInputFileOpen()) {
     LOG_ERR("EHP", "Failed to reopen parser input");
     return ParseStatus::Error;
   }
@@ -4658,14 +4696,24 @@ ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
     return ParseStatus::Error;
   }
 
-  const size_t len = parseFile_.read(buf, PARSE_BUFFER_SIZE);
-  parseFileOffset_ = parseFile_.position();
-  if (len == 0 && parseFile_.available() > 0) {
+  size_t len;
+  if (residentHtml) {
+    const size_t remaining = parseFileSize_ - std::min(parseFileSize_, parseFileOffset_);
+    len = std::min<size_t>(PARSE_BUFFER_SIZE, remaining);
+    if (len != 0) memcpy(buf, residentHtml + parseFileOffset_, len);
+    parseFileOffset_ += len;
+  } else {
+    const int read = parseFile_.read(buf, PARSE_BUFFER_SIZE);
+    if (read < 0) return ParseStatus::Error;
+    len = static_cast<size_t>(read);
+    parseFileOffset_ = parseFile_.position();
+  }
+  if (len == 0 && parseFileOffset_ < parseFileSize_) {
     LOG_ERR("EHP", "File read error");
     return ParseStatus::Error;
   }
 
-  const bool done = parseFile_.available() == 0;
+  const bool done = parseFileOffset_ >= parseFileSize_;
   const XML_Status parseStatus = XML_ParseBuffer(activeParser, static_cast<int>(len), done);
   if (parseStatus == XML_STATUS_ERROR && !previewStopRequested) {
     if (htmlEnded_) {
@@ -4693,6 +4741,9 @@ ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
 }
 
 void ChapterHtmlSlimParser::abortParse() {
+#if FREEINK_MCU_S3 && !defined(SIMULATOR)
+  parseHtmlInPsram_.reset();
+#endif
   advancePrewarm_.reset();
   advancePrewarmPending_ = false;
   pendingInlineImages.clear();
@@ -4713,6 +4764,9 @@ void ChapterHtmlSlimParser::abortParse() {
 }
 
 bool ChapterHtmlSlimParser::finishParse() {
+#if FREEINK_MCU_S3 && !defined(SIMULATOR)
+  parseHtmlInPsram_.reset();
+#endif
   advancePrewarm_.reset();
   advancePrewarmPending_ = false;
   if (activeParser) {

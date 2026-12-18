@@ -60,6 +60,7 @@ class EpubReaderDrawerActivity final : public Activity {
            state.selectedIndex < activeTopIndex() + visibleRows;
   }
 #endif
+
   void onEnter() override;
   void onExit() override;
   void loop() override;

@@ -47,6 +47,37 @@ struct ToastRect {
 };
 
 class EpubReaderActivity final : public Activity {
+#if defined(CROSSINK_READER_SD_PROFILE)
+  struct PageTiming {
+    uint32_t uptimeMs;
+    int spine;
+    int page;
+    int fontPt;
+    int sectionSource;
+    int hasImages;
+    int frameCacheHit;
+    const char* inputSource;
+    int32_t pressToDispatchMs;
+    int32_t turnToPanelMs;
+    uint32_t setupMs;
+    uint32_t readMs;
+    uint32_t imagePrepMs;
+    uint32_t renderMs;
+    uint32_t displayCallMs;
+    uint32_t panelTailMs;
+    uint32_t freeHeap;
+    uint32_t largestHeapBlock;
+    uint32_t freePsram;
+  };
+  std::array<PageTiming, 24> pageTimings{};
+  size_t pageTimingCount = 0;
+  uint32_t pageTimingLastActivity = 0;
+  std::optional<uint32_t> pageTimingPressAt;
+  const char* pageTimingInputSource = nullptr;
+  std::optional<uint32_t> pageTimingTurnAt;
+  PageTiming* activePageTiming = nullptr;
+  void flushPageTimings();
+#endif
   friend class ActivityManager;
 #ifdef SIMULATOR
   friend struct BookmarkListSmokeTest;
@@ -147,6 +178,7 @@ class EpubReaderActivity final : public Activity {
   // one-shot clean base for its first image page; normal image-page cleanup
   // uses pagesUntilFullRefresh independently.
   bool cleanImageBasePending = false;
+  bool lastDisplayedPageHadImages = false;
   bool skipRecentBookUpdateOnEntry = false;
 #if FREEINK_DEVICE_METALIO_EINK4
   bool pendingTtsNextPage = false;
@@ -455,6 +487,7 @@ class EpubReaderActivity final : public Activity {
   // in one sitting -- instant reopen comes from Section::suspendBuild() persisting the pages
   // already laid out as a partial file on exit/sleep.
   static constexpr int BUILD_WINDOW_AHEAD = 5;
+  static constexpr int X4_CLASSIC_BUILD_WINDOW_AHEAD = 12;
   // Reopening a partial does not immediately restart its whole-chapter extension build.
   // Start it only when the reader is close enough to need pages past the watermark.
   static constexpr int PARTIAL_REBUILD_START_MARGIN = 15;
@@ -583,6 +616,11 @@ class EpubReaderActivity final : public Activity {
   // Footnote navigation
   void navigateToHref(const std::string& href, bool savePosition = false, bool preferFootnotePreview = false);
   void restoreSavedPosition();
+  void rememberJumpOrigin();
+  bool handlePageScrub();
+  unsigned long pageScrubStartedAt = 0;
+  int pageScrubDirection = 0;
+  int pageScrubTarget = -1;
 
   BookLoadingFeedback openingFeedback;
   bool showOpeningFeedback() {
@@ -628,9 +666,10 @@ class EpubReaderActivity final : public Activity {
   // Mirrors the tick condition in loop(): catch-up phase, or watermark inside the window.
   // Caller must own RenderLock: render() can replace or finalize section.
   bool sectionBuildWantsTick() const {
+    const int window = BoardConfig::isX4Classic() ? X4_CLASSIC_BUILD_WINDOW_AHEAD : BUILD_WINDOW_AHEAD;
     return section && section->isBuilding() &&
            (!section->activeBuildHasCaughtReadablePages() ||
-            static_cast<int>(section->pageCount) < section->currentPage + BUILD_WINDOW_AHEAD);
+            static_cast<int>(section->pageCount) < section->currentPage + window);
   }
   bool backgroundSectionBuildHasHeap();
   void idlePrewarmNextPage();

@@ -142,21 +142,28 @@ inline void drawPageBackground(const GfxRenderer& renderer, const int startX, co
   };
 
   if (lines != nullptr && lineCount > 0) {
-    // 1. Phía trên dòng đầu tiên: lùi từng bước pitch từ đáy dòng đầu tiên lên đến y >= 0
-    for (int y = lines[0].bottomY - pitch; y >= 0; y -= pitch) {
+    // 1. Phía trên dòng đầu tiên: lùi từng bước pitch từ mép trên dòng đầu tiên để không cắt ngang chữ lớn (heading)
+    for (int y = lines[0].topY; y >= 0; y -= pitch) {
       addUnderline(y);
     }
 
     // 2. Đáy của từng dòng văn bản và các dòng trống ở đoạn văn ngắt
     for (size_t i = 0; i < lineCount; ++i) {
-      const int lineBottomY = lines[i].bottomY;
+      int lineBottomY = lines[i].bottomY;
+      if (i + 1 < lineCount) {
+        const int nextTopY = lines[i + 1].topY;
+        // Giữ tối thiểu 2px khoảng hở trước dòng kế tiếp để không đè lên dấu/nét cao (nhất là khi dòng trên là chữ lớn)
+        if (lineBottomY > nextTopY - 2) {
+          lineBottomY = std::max(lines[i].baselineY + 2, nextTopY - 2);
+        }
+      }
       addUnderline(lineBottomY);
 
       if (i + 1 < lineCount) {
-        const int gap = lines[i + 1].topY - lines[i].bottomY;
+        const int gap = lines[i + 1].topY - lineBottomY;
         // Nếu khoảng cách giữa 2 dòng >= 0.8 lần pitch (đoạn văn ngắt), chèn đều các dòng trống
         if (gap >= static_cast<int>(pitch * 0.8f)) {
-          for (int y = lineBottomY + pitch; y + (pitch / 2) < lines[i + 1].bottomY; y += pitch) {
+          for (int y = lineBottomY + pitch; y + 2 <= lines[i + 1].topY; y += pitch) {
             addUnderline(y);
           }
         }
@@ -175,12 +182,24 @@ inline void drawPageBackground(const GfxRenderer& renderer, const int startX, co
     }
   }
 
-  // Sắp xếp và loại bỏ các dòng bị trùng hoặc quá sát nhau (<= 3px)
+  // Loại bỏ bất kỳ đường kẻ nào lọt vào vùng thân chữ [topY + 1, baselineY] của một dòng văn bản
+  // và sắp xếp / gộp các dòng trùng hoặc quá sát nhau (<= 3px)
   std::sort(underlineYs, underlineYs + underlineCount);
   size_t writeIdx = 0;
   for (size_t readIdx = 0; readIdx < underlineCount; ++readIdx) {
-    if (writeIdx == 0 || std::abs(underlineYs[readIdx] - underlineYs[writeIdx - 1]) > 3) {
-      underlineYs[writeIdx++] = underlineYs[readIdx];
+    const int y = underlineYs[readIdx];
+    bool insideGlyphBody = false;
+    if (lines != nullptr) {
+      for (size_t j = 0; j < lineCount; ++j) {
+        if (y > lines[j].topY && y <= lines[j].baselineY) {
+          insideGlyphBody = true;
+          break;
+        }
+      }
+    }
+    if (insideGlyphBody) continue;
+    if (writeIdx == 0 || std::abs(y - underlineYs[writeIdx - 1]) > 3) {
+      underlineYs[writeIdx++] = y;
     }
   }
   underlineCount = writeIdx;
@@ -496,8 +515,14 @@ enum class PageRefresh { Blocking, Async, GrayscaleBase };
 // Async callers must not touch the framebuffer until
 // renderer.waitRefreshComplete() and must rebuild the differential baseline
 // before the next page turn (the tiled grayscale cleanup does).
+inline int xtcRefreshFrequency() {
+  const int freq = SETTINGS.getRefreshFrequency();
+  return freq == std::numeric_limits<int>::max() ? 15 : freq;
+}
+
 inline void displayWithRefreshCycle(const GfxRenderer& renderer, int& pagesUntilFullRefresh,
-                                    PageRefresh request = PageRefresh::Blocking) {
+                                    PageRefresh request = PageRefresh::Blocking,
+                                    int refreshFrequency = SETTINGS.getRefreshFrequency()) {
   // A negative countdown is reserved for the explicit Refresh Screen shortcut.
   // Regular cadence cleanup remains a HALF refresh at 1. The X4 retains its
   // prior clean HALF waveform; other panels use their full waveform.
@@ -512,7 +537,7 @@ inline void displayWithRefreshCycle(const GfxRenderer& renderer, int& pagesUntil
     renderer.displayBuffer(mode);
   }
   if (pagesUntilFullRefresh <= 1) {
-    pagesUntilFullRefresh = SETTINGS.getRefreshFrequency();
+    pagesUntilFullRefresh = refreshFrequency;
   } else {
     pagesUntilFullRefresh--;
   }
@@ -526,6 +551,9 @@ template <typename RenderFn>
 void renderAntiAliased(GfxRenderer& renderer, RenderFn&& renderFn) {
   if (!renderer.storeBwBuffer()) {
     LOG_ERR("READER", "Failed to store BW buffer for anti-aliasing");
+    if (renderer.combinesGrayscaleBase()) {
+      renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+    }
     return;
   }
 
@@ -544,5 +572,14 @@ void renderAntiAliased(GfxRenderer& renderer, RenderFn&& renderFn) {
 
   renderer.restoreBwBuffer();
 }
+
+// Book page presentation: lets the panel use its 1-pass Text AA reading waveform.
+struct ReaderRefreshScope {
+  const GfxRenderer& renderer;
+  explicit ReaderRefreshScope(const GfxRenderer& r) : renderer(r) { renderer.setReaderRefresh(true); }
+  ~ReaderRefreshScope() { renderer.setReaderRefresh(false); }
+  ReaderRefreshScope(const ReaderRefreshScope&) = delete;
+  ReaderRefreshScope& operator=(const ReaderRefreshScope&) = delete;
+};
 
 }  // namespace ReaderUtils

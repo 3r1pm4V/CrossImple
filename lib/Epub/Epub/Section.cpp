@@ -1,6 +1,9 @@
 #include "Section.h"
 
 #include <Arduino.h>
+#if defined(ARDUINO_ARCH_ESP32) && !defined(SIMULATOR)
+#include <BoardConfig.h>
+#endif
 #include <BufferedFile.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
@@ -55,6 +58,34 @@ constexpr size_t SECTION_HTML_STREAM_CHUNK_SIZE = 8192;
 // text arena) bypass it; a failed allocation falls back to direct writes.
 constexpr size_t PAGE_WRITE_BUFFER_SIZE = 1024;
 constexpr size_t LOW_MEMORY_SECTION_HTML_STREAM_CHUNK_SIZE = 1024;
+
+class CancellableHtmlOutput final : public Print {
+ public:
+  CancellableHtmlOutput(HalFile& file, const SectionBuildOptions& options) : file(file), options(options) {}
+
+  size_t write(uint8_t value) override { return write(&value, 1); }
+  size_t write(const uint8_t* data, size_t size) override {
+    return options.isCancellationRequested() ? 0 : file.write(data, size);
+  }
+
+ private:
+  HalFile& file;
+  const SectionBuildOptions& options;
+};
+
+HeapByteBuffer allocatePageWriteBuffer(size_t& capacity) {
+#if FREEINK_MCU_S3 && !defined(SIMULATOR)
+  if (BoardConfig::isX4Classic()) {
+    constexpr size_t psramCapacity = 32 * 1024;
+    if (auto buffer = makePsramByteBufferNoThrow(psramCapacity)) {
+      capacity = psramCapacity;
+      return buffer;
+    }
+  }
+#endif
+  capacity = PAGE_WRITE_BUFFER_SIZE;
+  return makeHeapByteBufferNoThrow(capacity);
+}
 
 void prepareSectionZipInflate(GfxRenderer& renderer, const int fontId) {
   if (ESP.getMaxAllocHeap() < InflateStream::requiredInternalStorageSize(true) && renderer.isSdCardFont(fontId)) {
@@ -154,7 +185,7 @@ uint32_t Section::onPageComplete(std::unique_ptr<Page> page) {
     return 0;
   }
 
-  const uint32_t position = file.position();
+  const uint32_t position = fullBuildPageWriter_ ? fullBuildPageWriter_->position() : file.position();
   // Scan the page before serializing it so image-only and mixed pages can be
   // protected from the later XHTML byte-density projection without changing
   // the serialized page payload.
@@ -162,8 +193,10 @@ uint32_t Section::onPageComplete(std::unique_ptr<Page> page) {
   // Stage the page's many small field writes in RAM and hand SD a few large
   // writes instead; the bytes written to the file are unchanged.
   uint8_t* const stage = build_ ? build_->pageWriteBuffer.get() : fullBuildPageWriteBuffer_;
-  serialization::BufferedFilePrint out(file, stage, PAGE_WRITE_BUFFER_SIZE);
-  if (!page->serialize(out) || !out.commit()) {
+  const size_t capacity = build_ ? build_->pageWriteCapacity : fullBuildPageWriteCapacity_;
+  serialization::BufferedFilePrint out(file, stage, capacity);
+  auto& writer = fullBuildPageWriter_ ? *fullBuildPageWriter_ : out;
+  if (!page->serialize(writer) || (!fullBuildPageWriter_ && !out.commit())) {
     LOG_ERR("SCT", "Failed to serialize page %d", builtPageCount_);
     return 0;
   }
@@ -553,6 +586,10 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
     bool streamed = false;
     uint32_t fileSize = 0;
     for (int attempt = 0; attempt < 3 && !streamed; attempt++) {
+      if (cancelBuild()) {
+        cleanupTempHtml();
+        return false;
+      }
       if (attempt > 0) {
         LOG_DBG("SCT", "Retrying stream (attempt %d)...", attempt + 1);
         delay(50);  // Brief delay before retry
@@ -569,7 +606,8 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
       }
       const size_t htmlStreamChunkSize = sectionHtmlStreamChunkSize(buildOptions.isPreview());
       prepareSectionZipInflate(renderer, fontId);
-      streamed = epub->readItemContentsToStream(localPath, tmpHtml, htmlStreamChunkSize);
+      CancellableHtmlOutput output(tmpHtml, buildOptions);
+      streamed = epub->readItemContentsToStream(localPath, output, htmlStreamChunkSize);
       fileSize = tmpHtml.size();
       // Explicitly close() file before calling Storage.remove()
       tmpHtml.close();
@@ -582,7 +620,11 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
     }
 
     if (!streamed) {
-      LOG_ERR("SCT", "Failed to stream item contents to temp file after retries");
+      if (cancelBuild()) {
+        cleanupTempHtml();
+      } else {
+        LOG_ERR("SCT", "Failed to stream item contents to temp file after retries");
+      }
       return false;
     }
 
@@ -662,14 +704,25 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
     }
   }
 
-  auto pageWriteBuffer = makeUniqueNoThrow<uint8_t[]>(PAGE_WRITE_BUFFER_SIZE);
+  const auto pageWriteBuffer = allocatePageWriteBuffer(fullBuildPageWriteCapacity_);
   if (!pageWriteBuffer) LOG_ERR("SCT", "Page write buffer alloc failed; writing pages unstaged");
   fullBuildPageWriteBuffer_ = pageWriteBuffer.get();
-  // Clear the borrowed pointer on every return path, before the buffer is freed.
+  std::optional<serialization::BufferedFilePrint> batchedWriter;
+  if (fullBuildPageWriteCapacity_ > PAGE_WRITE_BUFFER_SIZE && ensureBuildFileOpen()) {
+    // Full builds publish the page index only at the end. Keep several page
+    // records staged across callbacks; incremental builds commit each page.
+    batchedWriter.emplace(file, pageWriteBuffer.get(), fullBuildPageWriteCapacity_);
+    fullBuildPageWriter_ = &*batchedWriter;
+  }
+  // Clear the borrowed pointers on every return path.
   struct ClearPageWriteBuffer {
     uint8_t*& buffer;
-    ~ClearPageWriteBuffer() { buffer = nullptr; }
-  } clearPageWriteBuffer{fullBuildPageWriteBuffer_};
+    serialization::BufferedFilePrint*& writer;
+    ~ClearPageWriteBuffer() {
+      buffer = nullptr;
+      writer = nullptr;
+    }
+  } clearPageWriteBuffer{fullBuildPageWriteBuffer_, fullBuildPageWriter_};
 
   ChapterHtmlSlimParser visitor(
       *epub, parsePath, renderer, fontId, lineCompression, extraParagraphSpacing, forceParagraphIndents,
@@ -715,7 +768,14 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
     cancelled = true;
   } else {
     visitor.setPublisherFonts(spec.publisherFonts);
+#if FREEINK_MCU_S3 && !defined(SIMULATOR)
+    visitor.setInputReadCancellation(buildOptions.shouldCancel, buildOptions.cancelContext);
+#endif
     success = visitor.beginParse();
+    if (cancelBuild()) {
+      if (success) visitor.abortParse();
+      cancelled = true;
+    }
   }
   while (success && !cancelled) {
     resetTaskWatchdogIfSubscribed();
@@ -746,6 +806,9 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
   if (imagesWereSuppressed) *imagesWereSuppressed = visitor.wasLowMemoryFallbackTriggered();
   if (layoutAbortedForLowMemory) {
     *layoutAbortedForLowMemory = *layoutAbortedForLowMemory || visitor.wasLowMemoryAbortTriggered();
+  }
+  if (success && !cancelled && !pageCompletionFailed && batchedWriter && !batchedWriter->commit()) {
+    pageCompletionFailed = true;
   }
 
   if (!htmlCached) {
@@ -871,9 +934,12 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const SectionBuildOptions
   }
 
   // Reclaim rebuildable font data before CSS and layout allocate their
-  // working buffers. Font objects remain registered and reload on demand.
-  if (auto* fontCache = renderer.getFontCacheManager()) {
-    fontCache->releaseSdFontCaches();
+  // working buffers when internal heap is constrained. On PSRAM devices with
+  // comfortable internal heap headroom, keep warm SD font caches intact.
+  if (ESP.getMaxAllocHeap() < 48U * 1024U) {
+    if (auto* fontCache = renderer.getFontCacheManager()) {
+      fontCache->releaseSdFontCaches();
+    }
   }
 
   const auto localPath = epub->getSpineItem(spineIndex).href;
@@ -974,7 +1040,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const SectionBuildOptions
     cleanupTempHtml();
     return false;
   }
-  ctx->pageWriteBuffer = makeUniqueNoThrow<uint8_t[]>(PAGE_WRITE_BUFFER_SIZE);
+  ctx->pageWriteBuffer = allocatePageWriteBuffer(ctx->pageWriteCapacity);
   if (!ctx->pageWriteBuffer) LOG_ERR("SCT", "Page write buffer alloc failed; writing pages unstaged");
   ctx->reusedHtml = htmlCached;
   ctx->htmlPath = htmlPath;
@@ -1064,7 +1130,15 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const SectionBuildOptions
   build_ = std::move(ctx);
   build_->parser->setPublisherFonts(spec.publisherFonts);
   build_->parser->setDeferAdvancePrewarm(buildOptions.deferAdvancePrewarm);
+#if FREEINK_MCU_S3 && !defined(SIMULATOR)
+  build_->parser->setInputReadCancellation(buildOptions.shouldCancel, buildOptions.cancelContext);
+#endif
   if (!build_->parser->beginParse()) {
+    if (buildOptions.isCancellationRequested()) {
+      if (buildOptions.cancellationObserved) *buildOptions.cancellationObserved = true;
+      suspendBuild();
+      return false;
+    }
     LOG_ERR("SCT", "Failed to begin incremental section parse");
     lastLayoutAbortedForLowMemory_ = build_->parser->wasLowMemoryAbortTriggered();
     if (lastLayoutAbortedForLowMemory_ && partial_) {
@@ -1221,10 +1295,15 @@ int Section::getTocIndexForPage(const int page) const {
   return selected;
 }
 
+bool Section::hasActiveBuildPassedPartial() const {
+  return build_ && builtPageCount_ > 0 &&
+         (!partial_ || (builtPageCount_ >= partialPageCount_ && build_->bytesConsumed >= partialBytesConsumed_));
+}
+
 uint16_t Section::estimatedTotalPages() const {
   // Extrapolation from a suspended session's watermark trailer. A static snapshot, so no EMA
-  // damping is needed. Also the best guess while a rebuild is running but hasn't laid out
-  // enough pages yet to extrapolate from its own progress.
+  // damping is needed. Also the best guess while a rebuild is running but hasn't caught up to
+  // the partial watermark yet.
   const auto partialEstimate = [this]() -> uint16_t {
     if (!partial_ || partialBytesConsumed_ == 0 || partialTotalBytes_ <= partialBytesConsumed_) {
       return pageCount;
@@ -1235,12 +1314,15 @@ uint16_t Section::estimatedTotalPages() const {
     return static_cast<uint16_t>(est);
   };
 
-  if (!build_) {
+  if (!hasActiveBuildPassedPartial()) {
     return partial_ ? partialEstimate() : pageCount;  // partial -> extrapolate, finalized -> exact
   }
   const uint32_t consumed = build_->bytesConsumed;
   const uint32_t total = build_->totalBytes;
-  if (builtPageCount_ == 0 || consumed == 0 || total <= consumed) return partialEstimate();
+  if (consumed == 0) return partialEstimate();
+  if (total <= consumed) {
+    return std::max<uint16_t>(pageCount, builtPageCount_);
+  }
 
   // Raw extrapolation protects image units and scales only the non-image portion
   // by the fraction of XHTML still unparsed. This keeps image-heavy prefixes
@@ -1253,7 +1335,13 @@ uint16_t Section::estimatedTotalPages() const {
   // the average settles onto the true count (and finalizeBuild then returns the exact pageCount).
   constexpr float ALPHA = 0.25f;  // weight of each new sample; lower = steadier but slower to settle
   if (build_->smoothedEstimate <= 0) {
-    build_->smoothedEstimate = static_cast<float>(raw);  // seed on the first estimate
+    // Seed from the prior partial estimate when extending a partial so crossing the watermark
+    // doesn't snap the total down or jump discontinuously.
+    const uint16_t seed = partial_ ? partialEstimate() : 0;
+    build_->smoothedEstimate = seed > 0 ? static_cast<float>(seed) : static_cast<float>(raw);
+    if (seed > 0 && consumed != build_->smoothedAtConsumed) {
+      build_->smoothedEstimate += ALPHA * (static_cast<float>(raw) - build_->smoothedEstimate);
+    }
   } else if (consumed != build_->smoothedAtConsumed) {
     build_->smoothedEstimate += ALPHA * (static_cast<float>(raw) - build_->smoothedEstimate);
   }
@@ -1265,19 +1353,21 @@ uint16_t Section::estimatedTotalPages() const {
 }
 
 uint64_t Section::estimatedProtectedImageUnits() const {
-  if (build_ && builtPageCount_ > 0) return protectedImageUnits_;
+  if (hasActiveBuildPassedPartial()) return protectedImageUnits_;
   if (partial_) return partialProtectedImageUnits_;
   return protectedImageUnits_;
 }
 
 uint64_t Section::estimatedNonImageProjectionUnits() const {
-  const uint32_t physicalPages =
-      build_ && builtPageCount_ > 0 ? builtPageCount_ : (partial_ ? partialPageCount_ : pageCount);
+  const bool useBuild = hasActiveBuildPassedPartial();
   const uint64_t imageUnits = estimatedProtectedImageUnits();
-  const uint64_t knownNonImageUnits = PageCountEstimator::nonImageUnits(physicalPages, imageUnits);
-  if (build_ && builtPageCount_ > 0) {
-    return PageCountEstimator::projectNonImageUnits(knownNonImageUnits, build_->totalBytes, build_->bytesConsumed);
+  if (useBuild) {
+    // Share the EMA-smoothed total from estimatedTotalPages() so grouped chapter
+    // progress does not jump on raw chunk projections while a build is active.
+    return PageCountEstimator::nonImageUnits(estimatedTotalPages(), imageUnits);
   }
+  const uint32_t physicalPages = partial_ ? partialPageCount_ : pageCount;
+  const uint64_t knownNonImageUnits = PageCountEstimator::nonImageUnits(physicalPages, imageUnits);
   if (partial_) {
     return PageCountEstimator::projectNonImageUnits(knownNonImageUnits, partialTotalBytes_, partialBytesConsumed_);
   }
