@@ -23,7 +23,6 @@ struct Progress {
 };
 
 inline progress_record::Slot readProgressSlot(const char* moduleName, const std::string& path) {
-  if (!Storage.exists(path.c_str())) return {};
   FsFile file;
   if (!Storage.openFileForRead(moduleName, path, file)) return {};
   uint8_t data[progress_record::RECORD_BYTES] = {};
@@ -83,7 +82,12 @@ inline bool saveProgress(Epub& epub, int spineIndex, int pageNumber, int pageCou
   uint8_t record[progress_record::RECORD_BYTES];
   progress_record::encode(fields, progress_record::nextSeq(primary, backup), record);
   const auto& target = progress_record::target(primary, backup) == progress_record::PRIMARY ? path : backupPath;
-  return writeFileInPlace("ERS", target.c_str(), record, sizeof(record));
+  const bool ok = writeFileInPlace("ERS", target.c_str(), record, sizeof(record));
+  if (!ok) {
+    LOG_ERR("ERS", "saveProgress failed for %s (freeHeap=%lu maxAlloc=%lu)", target.c_str(),
+            static_cast<unsigned long>(ESP.getFreeHeap()), static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+  }
+  return ok;
 }
 
 }  // namespace EpubReaderUtils

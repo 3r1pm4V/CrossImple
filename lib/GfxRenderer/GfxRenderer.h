@@ -249,8 +249,8 @@ class GfxRenderer {
   bool supportsDeferredGrayscaleBase() const;
   bool displayGrayscaleBaseAsync(HalDisplay::RefreshMode fallback) const;
   void copyGrayscalePlanes(const uint8_t* lsb, const uint8_t* msb) const;
-  // EXPERIMENTAL: Windowed update - display only a rectangular region
-  // void displayWindow(int x, int y, int width, int height) const;
+  // Windowed update - display only a rectangular region (logical coordinates)
+  void displayWindow(int x, int y, int width, int height, bool turnOffScreen = false) const;
   void invertScreen() const;
   void invertRect(int x, int y, int width, int height) const;
   void clearScreen(uint8_t color = 0xFF) const;

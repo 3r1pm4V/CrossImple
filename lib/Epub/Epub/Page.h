@@ -274,6 +274,9 @@ class Page {
 
   void prepareImageCaches() const;
 
+  mutable int8_t cachedHasImages = -1;
+  mutable int8_t cachedHasText = -1;
+
   bool hasImagesNeedingDecode() const {
     return std::any_of(elements.begin(), elements.end(), [](const std::unique_ptr<PageElement>& element) {
       return element->getTag() == TAG_PageImage &&

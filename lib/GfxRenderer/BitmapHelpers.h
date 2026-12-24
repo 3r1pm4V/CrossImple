@@ -15,6 +15,7 @@ uint8_t quantize(int gray, int x, int y);
 uint8_t quantizeSimple(int gray);
 uint8_t quantize1bit(int gray, int x, int y);
 int adjustPixel(int gray);
+int adjustPixel1Bit(int gray);
 
 struct GrayPlanePixel {
   bool write;
@@ -60,10 +61,10 @@ class Atkinson1BitDitherer {
   Atkinson1BitDitherer& operator=(const Atkinson1BitDitherer& other) = delete;
 
   uint8_t processPixel(int gray, int x) {
-    if (!isValid()) return adjustPixel(gray) < 128 ? 0 : 1;
+    if (!isValid()) return adjustPixel1Bit(gray) < 128 ? 0 : 1;
 
-    // Apply brightness/contrast/gamma adjustments
-    gray = adjustPixel(gray);
+    // Apply 1-bit contrast adjustments without gamma-0.5 washout
+    gray = adjustPixel1Bit(gray);
     return processLinearPixel(gray, x);
   }
 

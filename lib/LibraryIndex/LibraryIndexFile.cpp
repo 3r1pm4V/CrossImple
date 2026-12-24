@@ -230,10 +230,6 @@ bool LibraryIndexFile::readRecord(const uint16_t ordinal, ClixRecord& out) {
   out.foldLen = static_cast<uint8_t>(std::min<size_t>(out.foldLen, CLIX_FOLD_BYTES));
   out.authorKeyLen = static_cast<uint8_t>(std::min<size_t>(out.authorKeyLen, CLIX_AUTHOR_KEY_BYTES));
   if (out.metadataStatus > CLIX_METADATA_FAILED) return false;
-  // nameOff is u32 and every reader adds a length to it before comparing against
-  // the section size. A forged value near the top of the range wraps that sum and
-  // passes the bounds check it was supposed to fail, so it is rejected here
-  // instead — the one place that can, before any arithmetic touches it.
   if (out.nameOff > head.nameLen) {
     out.nameLen = 0;
     out.nameOff = 0;
@@ -241,6 +237,22 @@ bool LibraryIndexFile::readRecord(const uint16_t ordinal, ClixRecord& out) {
   if (ensureDisplayRowCache()) {
     displayRowCache->record = out;
     displayRowCache->ordinal = ordinal;
+  }
+  return true;
+}
+
+bool LibraryIndexFile::readRecordsChunk(const uint16_t startOrdinal, ClixRecord* out, const uint16_t count) {
+  if (!opened || !out || count == 0 || startOrdinal >= head.bookCount) return false;
+  if (count > head.bookCount - startOrdinal) return false;
+  if (!readAt(recordOffset(head, startOrdinal), out, static_cast<size_t>(count) * sizeof(ClixRecord))) return false;
+  for (uint16_t i = 0; i < count; ++i) {
+    out[i].foldLen = static_cast<uint8_t>(std::min<size_t>(out[i].foldLen, CLIX_FOLD_BYTES));
+    out[i].authorKeyLen = static_cast<uint8_t>(std::min<size_t>(out[i].authorKeyLen, CLIX_AUTHOR_KEY_BYTES));
+    if (out[i].metadataStatus > CLIX_METADATA_FAILED) return false;
+    if (out[i].nameOff > head.nameLen) {
+      out[i].nameLen = 0;
+      out[i].nameOff = 0;
+    }
   }
   return true;
 }

@@ -91,30 +91,25 @@ float loadEpubSizeProgressPercentFromCachePath(const std::string& cachePath) {
     return -1.0f;
   }
 
-  float progressPercent = -1.0f;
-  {
-    BookMetadataCache metadata(cachePath);
-    if (!metadata.load()) {
-      return -1.0f;
-    }
-    if (progress.spineIndex < 0 || progress.spineIndex >= metadata.getSpineCount()) {
-      return -1.0f;
-    }
-
-    const size_t bookSize = metadata.getSpineCumulativeSize(metadata.getSpineCount() - 1);
-    if (bookSize == 0) {
-      return -1.0f;
-    }
-
-    const size_t prevChapterSize =
-        progress.spineIndex >= 1 ? metadata.getSpineCumulativeSize(progress.spineIndex - 1) : 0;
-    const size_t currentChapterSize = metadata.getSpineCumulativeSize(progress.spineIndex) - prevChapterSize;
-    const float chapterProgress =
-        std::clamp(static_cast<float>(progress.pageNumber + 1) / static_cast<float>(progress.pageCount), 0.0f, 1.0f);
-    const float totalProgress =
-        static_cast<float>(prevChapterSize) + (static_cast<float>(currentChapterSize) * chapterProgress);
-    progressPercent = clampProgressPercent((totalProgress / static_cast<float>(bookSize)) * 100.0f);
+  if (progress.spineIndex < 0 || progress.spineIndex > UINT16_MAX) {
+    return -1.0f;
   }
+
+  uint32_t prevChapterSize = 0;
+  uint32_t currentChapterEndSize = 0;
+  uint32_t bookSize = 0;
+  if (!BookMetadataCache::readProgressSizes(cachePath, static_cast<uint16_t>(progress.spineIndex), prevChapterSize,
+                                            currentChapterEndSize, bookSize) ||
+      bookSize == 0) {
+    return -1.0f;
+  }
+
+  const uint32_t currentChapterSize = currentChapterEndSize - prevChapterSize;
+  const float chapterProgress =
+      std::clamp(static_cast<float>(progress.pageNumber + 1) / static_cast<float>(progress.pageCount), 0.0f, 1.0f);
+  const float totalProgress =
+      static_cast<float>(prevChapterSize) + (static_cast<float>(currentChapterSize) * chapterProgress);
+  const float progressPercent = clampProgressPercent((totalProgress / static_cast<float>(bookSize)) * 100.0f);
   // Browsing computes a missing percentage in memory; the reader persists it on save.
   return progressPercent;
 }

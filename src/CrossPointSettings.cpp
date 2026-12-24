@@ -595,6 +595,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   doc["clockDateHasBeenSynced"] = clockDateHasBeenSynced;
   doc["screenInverted"] = screenInverted;
   doc["pageBackground"] = pageBackground;
+  doc["pageBackgroundOffset"] = pageBackgroundOffset;
   bleturner::writeJson(ble, doc);
 }
 
@@ -627,6 +628,8 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc, bool importingCrossPoint
   screenInverted = clamp(doc["screenInverted"] | screenInverted, 2, screenInverted);
   pageBackground =
       clamp(doc["pageBackground"] | static_cast<uint8_t>(PAGE_BG_NONE), PAGE_BACKGROUND_COUNT, PAGE_BG_NONE);
+  pageBackgroundOffset = clamp(doc["pageBackgroundOffset"] | DEFAULT_PAGE_BACKGROUND_OFFSET,
+                               static_cast<uint8_t>(MAX_PAGE_BACKGROUND_OFFSET + 1), DEFAULT_PAGE_BACKGROUND_OFFSET);
 
   auto visit = [&](const SettingInfo& info) {
     if (!info.key || (!info.valuePtr && !info.value16Ptr && !info.stringOffset)) return;
@@ -1685,6 +1688,11 @@ int CrossPointSettings::getBuiltInReaderFontId() const {
 void CrossPointSettings::formatCharacterSpacing(const int value, char* buffer, const size_t length) {
   const int level = characterSpacingLevel(static_cast<uint8_t>(std::clamp(value, 0, 10)));
   snprintf(buffer, length, level > 0 ? "+%d" : "%d", level);
+}
+
+void CrossPointSettings::formatPageBackgroundOffset(const int value, char* buffer, const size_t length) {
+  const int px = pageBackgroundOffsetPx(static_cast<uint8_t>(std::clamp<int>(value, 0, MAX_PAGE_BACKGROUND_OFFSET)));
+  snprintf(buffer, length, px > 0 ? "+%d px" : "%d px", px);
 }
 
 void CrossPointSettings::formatWordSpacingSlider(const int value, char* buffer, const size_t length) {

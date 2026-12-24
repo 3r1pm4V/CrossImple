@@ -18,3 +18,9 @@ bool clearBookCacheDirectoryPreservingStats(const std::string& cachePath);
 
 // Returns true if the directory name matches a book cache entry.
 bool isBookCacheDirectoryName(const char* name);
+
+// On cold boot, prunes up to `maxDeletePerRun` empty/no-progress book cache
+// directories when `/.crosspoint` exceeds `maxDirsKeep` book cache folders.
+// Never deletes folders belonging to recent books or containing user progress/stats.
+size_t pruneEmptyBookCacheDirectories(size_t maxDirsKeep = 60, size_t maxDeletePerRun = 10,
+                                      const std::string& activeBookPath = {});

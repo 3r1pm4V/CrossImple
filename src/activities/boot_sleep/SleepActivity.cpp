@@ -600,8 +600,9 @@ void SleepActivity::onEnter() {
     RECENT_BOOKS.ensureLoaded();
   }
 
-  overlayBackgroundBufferStored =
-      sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::OVERLAY && renderer.storeBwBuffer();
+  if (sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::OVERLAY && !overlayBackgroundBufferStored) {
+    overlayBackgroundBufferStored = renderer.storeBwBuffer();
+  }
 
   // X4 Pro and X4 Classic share a panel that can retain this high-contrast
   // transient update beneath the final OEM-style sleep refresh. Render only
@@ -662,6 +663,12 @@ void SleepActivity::onEnter() {
       return renderCollageSleepScreen();
     default:
       return renderDefaultSleepScreen();
+  }
+}
+
+void SleepActivity::capturePreExitOverlay() {
+  if (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::OVERLAY && !overlayBackgroundBufferStored) {
+    overlayBackgroundBufferStored = renderer.storeBwBuffer();
   }
 }
 
@@ -932,7 +939,8 @@ bool SleepActivity::renderBitmapSleepScreen(Bitmap& bitmap) const {
   }
 
   if (!hasGreyscale) {
-    renderer.displayBuffer(HalDisplay::FAST_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+    const auto mode = BoardConfig::isMetalioEInk4() ? HalDisplay::FAST_REFRESH : HalDisplay::HALF_REFRESH;
+    renderer.displayBuffer(mode, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
     return true;
   }
 
@@ -1050,42 +1058,30 @@ void SleepActivity::renderReadingStatsSleepScreen() const {
 }
 
 void SleepActivity::renderCollageSleepScreen() const {
+  const auto& path = currentBookPath.empty() ? APP_STATE.openEpubPath : currentBookPath;
+  if (path.empty()) {
+    return renderDefaultSleepScreen();
+  }
+
   const auto savedOrientation = renderer.getOrientation();
   renderer.setOrientation(GfxRenderer::Portrait);
   renderer.setRenderMode(GfxRenderer::BW);
-  const int width = renderer.getScreenWidth();
-  const int height = renderer.getScreenHeight();
-  library::LibraryIndexFile libraryIndex;
-  libraryIndex.open(library::libraryIndexPath());
-  const uint16_t bookCount = libraryIndex.bookCount();
-  libraryIndex.close();
 
-  const auto& path = currentBookPath.empty() ? APP_STATE.openEpubPath : currentBookPath;
-  const RecentBook book = path.empty() ? RecentBook{} : recentBookForPath(path);
-  std::string cover;
-  if (!path.empty()) {
+  const RecentBook book = recentBookForPath(path);
+  std::string cover = resolveCachedCoverPath(path, false, ImageToneProfile::Legacy, true);
+  if (cover.empty() && book.coverState != RecentBook::CoverState::Missing &&
+      SleepCoverAssets::prepareFullCoverForPath(path, false, &renderer, ImageToneProfile::Legacy, true)) {
+    cachedCoverLookup.valid = false;
     cover = resolveCachedCoverPath(path, false, ImageToneProfile::Legacy, true);
-    if (cover.empty() && book.coverState != RecentBook::CoverState::Missing &&
-        SleepCoverAssets::prepareFullCoverForPath(path, false, &renderer, ImageToneProfile::Legacy, true)) {
-      cachedCoverLookup.valid = false;
-      cover = resolveCachedCoverPath(path, false, ImageToneProfile::Legacy, true);
-    }
-  }
-  SleepCollage::drawBackground(renderer, bookCount);
-
-  const int heroWidth = width * 48 / 100;
-  const int heroHeight = height * 40 / 100;
-  const int heroCenterX = width / 2 + width / 40;
-  const int heroCenterY = height * 48 / 100;
-  if (!SleepCollage::drawHero(renderer, cover, heroCenterX, heroCenterY, heroWidth, heroHeight)) {
-    const int x = heroCenterX - heroWidth / 2;
-    const int y = heroCenterY - heroHeight / 2;
-    renderer.fillRect(x, y, heroWidth, heroHeight, false);
-    renderer.drawRect(x, y, heroWidth, heroHeight, 1, true);
-    renderer.drawImage(Logo120, heroCenterX - 60, heroCenterY - 60, 120, 120);
   }
 
-  renderer.displayBuffer(sleepRefreshMode(), TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+  if (!SleepCollage::render(renderer, path, book.title, book.author, cover)) {
+    renderer.setOrientation(savedOrientation);
+    return renderDefaultSleepScreen();
+  }
+
+  const auto mode = BoardConfig::isMetalioEInk4() ? HalDisplay::FAST_REFRESH : HalDisplay::HALF_REFRESH;
+  renderer.displayBuffer(mode, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
   renderer.setOrientation(savedOrientation);
 }
 

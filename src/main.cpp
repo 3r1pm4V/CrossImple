@@ -129,6 +129,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
 #include "simulator/SimulatorSmokeTest.h"
 #endif
 #include "util/BatteryDiagnosticLog.h"
+#include "util/BookCacheUtils.h"
 #include "util/ButtonNavigator.h"
 #include "util/ButtonShortcutController.h"
 #include "util/FrontlightSchedule.h"
@@ -1551,6 +1552,9 @@ void setup() {
   UITheme::getInstance().reload();
   ButtonNavigator::setMappedInputManager(mappedInputManager);
   logBootHeap("boot state ready");
+  if (!isSleepWake && !isSilentReboot && !isNetworkResume) {
+    pruneEmptyBookCacheDirectories(60, 10, APP_STATE.openEpubPath);
+  }
   // Silent restarts are invisible recovery steps, so they always retain the
   // current light state rather than applying wake or schedule policy.
   const bool wasLightOnBeforeSleep =
@@ -1807,9 +1811,11 @@ void setup() {
     // through to the sleep-wake "resume reader" logic, which fires on stale
     // openEpubPath + lastSleepFromReader from a prior session.
     // Match network transitions on Metalio and X4, and keep X3's full refresh.
-    const auto homeRefreshMode = (BoardConfig::isMetalioEInk4() || BoardConfig::isX4Classic()) ? HalDisplay::FAST_REFRESH
-                                 : gpio.deviceIsX3()                                         ? HalDisplay::FULL_REFRESH
-                                                                                             : HalDisplay::HALF_REFRESH;
+    const auto homeRefreshMode =
+        (BoardConfig::isMetalioEInk4() || BoardConfig::isX4Classic() || BoardConfig::isX4Pro())
+            ? HalDisplay::FAST_REFRESH
+            : gpio.deviceIsX3() ? HalDisplay::FULL_REFRESH
+                                : HalDisplay::HALF_REFRESH;
     activityManager.goHome(HomeMenuItem::NONE, homeRefreshMode);
   } else if (APP_STATE.openEpubPath.empty() || !APP_STATE.lastSleepFromReader ||
              mappedInputManager.isPressed(MappedInputManager::Button::Back) || APP_STATE.readerActivityLoadCount > 0) {

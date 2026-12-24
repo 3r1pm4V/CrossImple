@@ -427,6 +427,10 @@ BookmarkStore::AddResult BookmarkStore::addBookmark(uint16_t spineIndex, float p
   return AddResult::Added;
 }
 
+namespace {
+int8_t sHasAnyBookmarksCache = -1;
+}  // namespace
+
 void BookmarkStore::removeBookmarkForPage(uint16_t spineIndex, float pageProgress, int pageCount) {
   if (!writable || pageCount <= 0) return;
   float pageSlice = 1.0f / static_cast<float>(pageCount);
@@ -441,6 +445,7 @@ void BookmarkStore::removeBookmarkForPage(uint16_t spineIndex, float pageProgres
   bookmarks.erase(it);
   dirty = true;
   saveToFile();
+  sHasAnyBookmarksCache = -1;
 }
 
 bool BookmarkStore::removeBookmarkAt(size_t index) {
@@ -449,6 +454,7 @@ bool BookmarkStore::removeBookmarkAt(size_t index) {
   bookmarks.erase(bookmarks.begin() + index);
   dirty = true;
   saveToFile();
+  sHasAnyBookmarksCache = -1;
   return true;
 }
 
@@ -902,9 +908,15 @@ bool BookmarkStore::rollbackRenameMigration(RenameMigration& migration) {
 }
 
 bool BookmarkStore::hasAnyBookmarks() {
-  if (!Storage.exists(BOOKMARKS_DIR)) return false;
+  if (sHasAnyBookmarksCache >= 0) return sHasAnyBookmarksCache != 0;
+  if (!Storage.exists(BOOKMARKS_DIR)) {
+    sHasAnyBookmarksCache = 0;
+    return false;
+  }
   // Cheap Home-menu hint; the full header scan filters incomplete temporary files.
-  return !Storage.listFiles(BOOKMARKS_DIR, 1).empty();
+  const bool any = !Storage.listFiles(BOOKMARKS_DIR, 1).empty();
+  sHasAnyBookmarksCache = any ? 1 : 0;
+  return any;
 }
 
 bool BookmarkStore::getAllBookmarkedBooks(std::vector<BookmarkedBookEntry>& out) {

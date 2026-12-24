@@ -393,6 +393,7 @@ const uint8_t* PsramCoverCache::getOrBuild1BitCover(const std::string& coverBmpP
     if (!bookPath.empty() && FsHelpers::hasEpubExtension(bookPath)) {
       Epub epub(bookPath, "/.crosspoint");
       const std::string epubCandidates[] = {
+          epub.getThumbBmpPath(targetW, targetH),
           epub.getAdaptiveThumbBmpPath(targetW, targetH),
           epub.getThumbBmpPath(480, 448),
           epub.getThumbBmpPath(),

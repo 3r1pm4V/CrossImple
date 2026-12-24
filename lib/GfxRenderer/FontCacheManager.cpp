@@ -172,12 +172,14 @@ void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::S
 
     const uint32_t packed = (static_cast<uint32_t>(fontSlot) << SCAN_FONT_SHIFT) |
                             (static_cast<uint32_t>(resolvedStyle) << SCAN_STYLE_SHIFT) | codepoint;
+    uint16_t slot = static_cast<uint16_t>((packed * 2654435761U) >> 22) & (SCAN_HASH_SIZE - 1);
     bool found = false;
-    for (uint16_t i = 0; i < scanCodepointCount_; i++) {
-      if (scanCodepoints_[i] == packed) {
+    while (scanHashTable_[slot] != 0) {
+      if (scanCodepoints_[scanHashTable_[slot] - 1] == packed) {
         found = true;
         break;
       }
+      slot = (slot + 1) & (SCAN_HASH_SIZE - 1);
     }
     if (found) continue;
 
@@ -190,6 +192,7 @@ void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::S
       continue;
     }
 
+    scanHashTable_[slot] = static_cast<uint16_t>(scanCodepointCount_ + 1);
     scanCodepoints_[scanCodepointCount_++] = packed;
     scanGroupCounts_[group]++;
   }
@@ -205,6 +208,7 @@ FontCacheManager::PrewarmScope::PrewarmScope(FontCacheManager& manager, const Pr
   manager_->scanCodepointCount_ = 0;
   manager_->scanFontCount_ = 0;
   manager_->scanOverflowWarned_ = false;
+  memset(manager_->scanHashTable_, 0, sizeof(manager_->scanHashTable_));
   memset(manager_->scanGroupCounts_, 0, sizeof(manager_->scanGroupCounts_));
 }
 

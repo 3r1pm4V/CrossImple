@@ -21,7 +21,7 @@ namespace {
 constexpr int kCardMarginX = 14;
 constexpr int kHeaderH = 38;
 constexpr int kPadX = 16;
-constexpr uint32_t kBgCacheTag = 0x43415232U;  // 'CAR2'
+constexpr uint32_t kBgCacheTag = 0x43415233U;  // 'CAR3'
 
 void drawLetterSpacedText(const GfxRenderer& renderer, const int fontId, int x, const int y, const char* text,
                           const int spacingPx, const bool black,
@@ -54,7 +54,6 @@ class TiltedStampCache {
     if (bits_ && cachedFontId_ == fontId && std::strcmp(cachedLabel_, label) == 0) {
       const int ox = centerX - w_ / 2;
       const int oy = centerY - h_ / 2;
-      renderer.fillRect(ox, oy, w_, h_, false);
       for (int y = 0; y < h_; ++y) {
         const uint8_t* row = bits_ + static_cast<size_t>(y) * static_cast<size_t>(w_);
         for (int x = 0; x < w_; ++x) {
@@ -210,22 +209,17 @@ void drawStaticCardBackground(const GfxRenderer& renderer, const HomeLauncherDat
   renderer.drawRect(coverX, coverY, 160, 228, 2, true);
 
   const int progBarY = coverY + 228 + 36;
-  constexpr int progBarH = 20;
+  constexpr int progBarH = 14;
   renderer.drawRect(innerX, progBarY, innerW, progBarH, 2, true);
-  for (int tx = 12; tx < innerW - 2; tx += 12) {
-    renderer.drawLine(innerX + tx, progBarY + 2, innerX + tx, progBarY + progBarH - 3, true);
-  }
 
-  const int tableTopY = progBarY + progBarH + 20;
+  const int tableTopY = progBarY + progBarH + 22;
   renderer.fillRect(innerX, tableTopY, innerW, 2, true);
   const int tableHdrBotY = tableTopY + 28;
-  renderer.fillRect(innerX, tableHdrBotY, innerW, 2, true);
+  renderer.drawLine(innerX, tableHdrBotY, innerX + innerW, tableHdrBotY, true);
 
   constexpr int rowH = 36;
-  for (int i = 0; i < 5; ++i) {
-    const int rowBotY = tableHdrBotY + (i + 1) * rowH;
-    renderer.drawLine(innerX, rowBotY, innerX + innerW, rowBotY, i == 4 ? 2 : 1, true);
-  }
+  const int tableBotY = tableHdrBotY + 5 * rowH + 6;
+  renderer.fillRect(innerX, tableBotY, innerW, 2, true);
 }
 
 void drawHeaderStrip(const GfxRenderer& renderer, const HomeLauncherData& data) {
@@ -334,12 +328,12 @@ void HomeCardLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunc
   renderer.drawLine(infoX, curY, infoX + infoW, curY, true);
 
   const int stampCenterY = std::max(curY + 26, coverY + 198);
-  gStampCache.draw(renderer, UI_12_FONT_ID, infoX + infoW / 2, std::min(stampCenterY, coverY + 208),
+  gStampCache.draw(renderer, UI_12_FONT_ID, infoX + infoW / 2, std::min(stampCenterY, coverY + 214),
                    data.book ? tr(STR_CARD_STAMP_READING) : tr(STR_CARD_STAMP_EMPTY));
 
-  const int progLabelY = coverY + 228 + 16;
+  const int progLabelY = coverY + 228 + 14;
   const int progBarY = coverY + 228 + 36;
-  constexpr int progBarH = 20;
+  constexpr int progBarH = 14;
   const int pct = static_cast<int>(std::lround(data.progressPercent));
   char progLeft[32];
   char progRight[32];
@@ -359,7 +353,7 @@ void HomeCardLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunc
     renderer.fillRect(innerX + 2, progBarY + 2, std::min(innerW - 4, fillW), progBarH - 4, true);
   }
 
-  const int tableTopY = progBarY + progBarH + 20;
+  const int tableTopY = progBarY + progBarH + 22;
   const int tableHdrY = tableTopY + 7;
   const int barX = innerX + 114;
   constexpr int maxBarW = 190;
@@ -375,21 +369,26 @@ void HomeCardLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunc
 
   const int tableHdrBotY = tableTopY + 28;
   constexpr int rowH = 36;
+  constexpr int barH = 14;
+  const int rowTextH = renderer.getTextHeight(UI_12_FONT_ID);
+  const int rowAsc = renderer.getFontAscenderSize(UI_12_FONT_ID);
+  const int textYOff = std::max(4, (rowH - rowTextH) / 2 - 1);
+  const int barYOff = std::max(4, textYOff + rowAsc - barH);
   for (int idx = 0; idx < 5; ++idx) {
     const int i = idx + 2;
     const int rowY = tableHdrBotY + idx * rowH;
-    renderer.drawText(UI_12_FONT_ID, innerX, rowY + 9, data.last7DaysDate[i], true);
+    renderer.drawText(UI_12_FONT_ID, innerX, rowY + textYOff, data.last7DaysDate[i], true);
     if (data.last7DaysMinutes[i] > 0) {
       const int bw = std::max(6, static_cast<int>((data.last7DaysMinutes[i] * maxBarW) / maxMin));
-      renderer.fillRect(barX, rowY + 11, bw, 14, true);
+      renderer.fillRect(barX, rowY + barYOff, bw, barH, true);
     }
     char minBuf[16];
     std::snprintf(minBuf, sizeof(minBuf), "%lu", static_cast<unsigned long>(data.last7DaysMinutes[i]));
     const int mw = renderer.getTextWidth(UI_12_FONT_ID, minBuf);
-    renderer.drawText(UI_12_FONT_ID, innerX + innerW - mw, rowY + 9, minBuf, true);
+    renderer.drawText(UI_12_FONT_ID, innerX + innerW - mw, rowY + textYOff, minBuf, true);
   }
 
-  const int footY = tableHdrBotY + 5 * rowH + 22;
+  const int footY = tableHdrBotY + 5 * rowH + 28;
   renderer.drawText(SMALL_FONT_ID, innerX, footY + 4, tr(STR_CARD_TODAY), true);
   const int todayFontId = scalableBuiltinReaderFontId(0, 18);
   char todayBuf[24];

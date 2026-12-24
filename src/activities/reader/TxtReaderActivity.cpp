@@ -23,6 +23,8 @@
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "activities/boot_sleep/SleepCoverAssets.h"
+#include "activities/home/FileBrowserActivity.h"
+#include "activities/home/HomeActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -88,42 +90,80 @@ size_t parseAndWrapLines(const uint8_t* buffer, size_t chunkSize, size_t fileOff
     size_t lineBytePos = 0;
 
     do {
-      if (line.empty()) {
+      if (lineBytePos >= line.length()) {
         outLines.emplace_back();
         break;
       }
 
-      std::string composedFull = maybeNfd ? utf8ComposeNfc(line) : line;
-      if (measureText(composedFull) <= vw) {
-        outLines.push_back(std::move(composedFull));
+      const size_t remLen = line.length() - lineBytePos;
+      if (!maybeNfd && measureText(line.c_str() + lineBytePos) <= vw) {
+        outLines.emplace_back(line, lineBytePos, remLen);
         lineBytePos = displayLen;
-        line.clear();
         break;
       }
-      size_t breakPos = line.length();
-      while (breakPos > 0) {
-        const std::string candidate = maybeNfd ? utf8ComposeNfc(line.substr(0, breakPos)) : line.substr(0, breakPos);
-        if (measureText(candidate) <= vw) break;
-        size_t spacePos = line.rfind(' ', breakPos - 1);
-        if (spacePos != std::string::npos && spacePos > 0) {
-          breakPos = spacePos;
+      if (maybeNfd) {
+        std::string composedFull = utf8ComposeNfc(line.substr(lineBytePos));
+        if (measureText(composedFull) <= vw) {
+          outLines.push_back(std::move(composedFull));
+          lineBytePos = displayLen;
+          break;
+        }
+      }
+
+      // Binary search over UTF-8 byte offsets, snapping to grapheme boundaries.
+      const char* seg = line.c_str() + lineBytePos;
+      size_t lo = 0;
+      size_t hi = remLen;
+      size_t bestBreak = 0;
+      std::string cand;
+      while (lo <= hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        while (mid > 0 && (static_cast<unsigned char>(seg[mid]) & 0xC0) == 0x80) --mid;
+        if (mid == 0) {
+          lo = stepForwardGrapheme(std::string(seg, remLen), 0);
+          if (lo == 0) break;
+          mid = lo;
+        }
+        cand.assign(seg, mid);
+        if (maybeNfd) cand = utf8ComposeNfc(cand);
+        if (measureText(cand) <= vw) {
+          bestBreak = mid;
+          if (mid == remLen) break;
+          lo = mid + 1;
         } else {
-          breakPos = stepBackGrapheme(line, breakPos);
+          if (mid == 0) break;
+          hi = mid - 1;
+        }
+      }
+      // Snap bestBreak back to a grapheme boundary when NFD combining marks exist.
+      if (maybeNfd && bestBreak > 0 && bestBreak < remLen) {
+        const auto* nextPtr = reinterpret_cast<const unsigned char*>(seg + bestBreak);
+        if (utf8IsCombiningMark(utf8NextCodepoint(&nextPtr))) {
+          bestBreak = stepBackGrapheme(std::string(seg, remLen), bestBreak);
+        }
+      }
+      // Prefer breaking on a space at or before bestBreak if one exists.
+      size_t breakPos = bestBreak;
+      if (breakPos > 0 && breakPos < remLen && seg[breakPos] != ' ') {
+        for (size_t k = breakPos; k > 0; --k) {
+          if (seg[k - 1] == ' ') {
+            breakPos = k - 1;
+            break;
+          }
         }
       }
       if (breakPos == 0) {
-        breakPos = stepForwardGrapheme(line, 0);
+        breakPos = stepForwardGrapheme(std::string(seg, remLen), 0);
       }
-      std::string wrapped = line.substr(0, breakPos);
+      std::string wrapped(seg, breakPos);
       if (maybeNfd) wrapped = utf8ComposeNfc(wrapped);
       outLines.push_back(std::move(wrapped));
       size_t skipChars = breakPos;
-      if (breakPos < line.length() && line[breakPos] == ' ') skipChars++;
+      if (breakPos < remLen && seg[breakPos] == ' ') skipChars++;
       lineBytePos += skipChars;
-      line = line.substr(skipChars);
-    } while (!line.empty() && static_cast<int>(outLines.size()) < linesPerPage);
+    } while (lineBytePos < line.length() && static_cast<int>(outLines.size()) < linesPerPage);
 
-    if (line.empty()) {
+    if (lineBytePos >= line.length()) {
       pos = lineEnd + 1;
     } else {
       pos = pos + lineBytePos;
@@ -192,6 +232,8 @@ void TxtReaderActivity::onEnter() {
 }
 
 void TxtReaderActivity::onExit() {
+  HomeActivity::invalidateBookCache(txt ? txt->getPath() : std::string{});
+  FileBrowserActivity::invalidateFinishedCache();
   mappedInput.setReaderTouchscreenOverride(false);
   Activity::onExit();
   if (auto* fontCache = renderer.getFontCacheManager()) {
@@ -855,7 +897,10 @@ void TxtReaderActivity::render(RenderLock&&) {
   size_t offset = pageOffsets[currentPage];
   size_t nextOffset;
   currentPageLines.clear();
-  loadPageAtOffset(offset, currentPageLines, nextOffset);
+  if (!pageReadScratch) {
+    pageReadScratch = makeUniqueNoThrow<uint8_t[]>(CHUNK_SIZE + 1);
+  }
+  loadPageAtOffset(offset, currentPageLines, nextOffset, pageReadScratch.get());
   showOpeningFeedback();
 
   renderer.clearScreen(ReaderUtils::readerBackgroundColor());
@@ -871,7 +916,8 @@ void TxtReaderActivity::renderPage() {
   const int contentWidth = viewportWidth;
   const int contentHeight = renderer.getScreenHeight() - cachedOrientedMarginTop - cachedOrientedMarginBottom;
 
-  if (SETTINGS.pageBackground != CrossPointSettings::PAGE_BG_NONE) {
+  auto drawTxtBackground = [&]() {
+    if (SETTINGS.pageBackground == CrossPointSettings::PAGE_BG_NONE) return;
     const int fontAscender = renderer.getFontAscenderSize(cachedFontId);
     pageBgLinesBuffer.clear();
     if (pageBgLinesBuffer.capacity() < currentPageLines.size()) {
@@ -884,8 +930,9 @@ void TxtReaderActivity::renderPage() {
     }
     ReaderUtils::drawPageBackground(renderer, cachedOrientedMarginLeft, cachedOrientedMarginTop, contentWidth,
                                     contentHeight, lineHeight, fontAscender, SETTINGS.pageBackground,
-                                    ReaderUtils::readerForegroundBlack(), pageBgLinesBuffer);
-  }
+                                    ReaderUtils::readerForegroundBlack(), pageBgLinesBuffer, {},
+                                    CrossPointSettings::pageBackgroundOffsetPx(SETTINGS.pageBackgroundOffset));
+  };
 
   // Render text lines with alignment
   auto renderLines = [&]() {
@@ -942,6 +989,7 @@ void TxtReaderActivity::renderPage() {
   const ReaderUtils::ReaderRefreshScope readerRefresh(renderer);
 
   // BW rendering
+  drawTxtBackground();
   renderLines();
   renderStatusBar();
 
@@ -1388,16 +1436,16 @@ bool TxtReaderActivity::drawCurrentPageToBuffer(const std::string& filePath, Gfx
   renderer.clearScreen(ReaderUtils::readerBackgroundColor());
   if (SETTINGS.pageBackground != CrossPointSettings::PAGE_BG_NONE) {
     const int fontAscender = renderer.getFontAscenderSize(fontId);
-    static constexpr size_t kMaxTxtLines = 64;
-    ReaderUtils::PageBgLine lines[kMaxTxtLines];
-    const size_t lineCount = std::min(pageLines.size(), kMaxTxtLines);
+    std::vector<ReaderUtils::PageBgLine> bgLines;
+    bgLines.reserve(pageLines.size());
     int lineY = marginTop;
-    for (size_t i = 0; i < lineCount; ++i) {
-      lines[i] = {lineY, lineY + fontAscender, lineY + lineHeight, lineHeight};
+    for (size_t i = 0; i < pageLines.size(); ++i) {
+      bgLines.push_back({lineY, lineY + fontAscender, lineY + lineHeight, lineHeight});
       lineY += lineHeight;
     }
     ReaderUtils::drawPageBackground(renderer, marginLeft, marginTop, vw, vh, lineHeight, fontAscender,
-                                    SETTINGS.pageBackground, ReaderUtils::readerForegroundBlack(), lines, lineCount);
+                                    SETTINGS.pageBackground, ReaderUtils::readerForegroundBlack(), bgLines, {},
+                                    CrossPointSettings::pageBackgroundOffsetPx(SETTINGS.pageBackgroundOffset));
   }
   int y = marginTop;
   for (const auto& line : pageLines) {

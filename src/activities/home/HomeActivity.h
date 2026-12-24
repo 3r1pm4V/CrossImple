@@ -23,6 +23,8 @@ struct Rect;
 class HomeActivity final : public Activity {
  public:
   static constexpr int kMaxCachedBooks = 3;
+  static void invalidateSessionCache();
+  static void invalidateBookCache(const std::string& bookPath);
 
  private:
 #ifdef SIMULATOR
@@ -69,10 +71,20 @@ class HomeActivity final : public Activity {
   GlobalReadingStats allDevicesGlobalStats;
   bool showAllDevicesStats = false;
 
-  // Per-book stats and progress cached at onEnter() to avoid SD reads during navigation.
+  // Per-book stats, progress, chapter title, and page progress cached per recent index to avoid SD reads during navigation.
   std::array<BookReadingStats, kMaxCachedBooks> cachedBookStats{};
   std::array<float, kMaxCachedBooks> cachedBookProgress{};
-  bool bookStatsCached = false;
+  std::array<std::string, kMaxCachedBooks> cachedBookChapterTitle{};
+  std::array<uint32_t, kMaxCachedBooks> cachedBookPage{};
+  std::array<uint32_t, kMaxCachedBooks> cachedBookTotalPages{};
+  std::array<bool, kMaxCachedBooks> cachedBookStatsValid{};
+  std::array<bool, kMaxCachedBooks> cachedBookChapterValid{};
+  std::array<bool, kMaxCachedBooks> cachedBookPageValid{};
+  void invalidateBookStatsCache() {
+    cachedBookStatsValid.fill(false);
+    cachedBookChapterValid.fill(false);
+    cachedBookPageValid.fill(false);
+  }
   std::string cachedRecentStoreTopPath;
   std::string cachedRecentStoreTopTitle;
   std::string cachedRecentStoreTopAuthor;

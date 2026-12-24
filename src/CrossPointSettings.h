@@ -630,6 +630,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t characterSpacing = 5;  // 0..10 represents -5..+5; each step is half a pixel.
   uint8_t paragraphAlignment = JUSTIFIED;
   uint8_t pageBackground = PAGE_BG_NONE;
+  uint8_t pageBackgroundOffset = 5;  // 0..15 represents -5..+10 px vertical offset from default ruled line position.
   // Auto-sleep timeout setting (default 10 minutes). Legacy sleepTimeout enum values are migration-only.
   uint8_t sleepTimeoutMinutes = 10;
   // Quarter-dBm ceiling; 0 preserves the driver's default transmit power.
@@ -800,6 +801,16 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     return static_cast<int8_t>(std::min<uint8_t>(value, MAX_CHARACTER_SPACING)) - 5;
   }
   static void formatCharacterSpacing(int value, char* buffer, size_t length);
+  static int scaledLineHeight(const int lineHeight, const uint8_t percent) {
+    return std::max(1, (lineHeight * percent + 50) / 100);
+  }
+  static constexpr uint8_t DEFAULT_PAGE_BACKGROUND_OFFSET = 5;
+  static constexpr uint8_t MAX_PAGE_BACKGROUND_OFFSET = 15;
+  static int8_t pageBackgroundOffsetPx(uint8_t value) {
+    return static_cast<int8_t>(std::min<uint8_t>(value, MAX_PAGE_BACKGROUND_OFFSET)) -
+           static_cast<int8_t>(DEFAULT_PAGE_BACKGROUND_OFFSET);
+  }
+  static void formatPageBackgroundOffset(int value, char* buffer, size_t length);
   static constexpr uint16_t DEFAULT_READING_IDLE_TIME_THRESHOLD_SECONDS = 5 * 60;
   static constexpr uint16_t MIN_READING_IDLE_TIME_THRESHOLD_SECONDS = 30;
   static constexpr uint16_t MAX_READING_IDLE_TIME_THRESHOLD_SECONDS = 10 * 60;

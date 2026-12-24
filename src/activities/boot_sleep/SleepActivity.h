@@ -19,6 +19,8 @@ class SleepActivity final : public Activity {
         fromTimeout(fromTimeout),
         sleepPopupOrientation(sleepPopupOrientation) {}
   void onEnter() override;
+  // Snapshot the outgoing BW framebuffer before exitActivity() for OVERLAY mode (no SD I/O).
+  void capturePreExitOverlay();
   // Whether this screen is independent of the outgoing activity's saves.
   bool rendersBeforeExit() const;
 

@@ -200,3 +200,4 @@ add_subdirectory(gif_support)
 
 add_subdirectory(clipping_sync)
 add_subdirectory(progress_slots)
+add_subdirectory(sleep_collage_layout)

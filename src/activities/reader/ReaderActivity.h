@@ -20,6 +20,7 @@ class ReaderActivity final : public Activity {
   std::string currentBookPath;  // Track current book path for navigation
   bool suppressInitialBackRelease = false;
   bool allowFastInitialRefresh = false;
+  bool openingPopupShown = false;
   bool cleanImageBaseOnEntry = false;
   bool keepWakeFrame = false;
   bool skipXLocations = false;

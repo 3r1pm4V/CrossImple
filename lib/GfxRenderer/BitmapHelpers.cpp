@@ -59,6 +59,17 @@ int adjustPixel(int gray) {
 
   return gray;
 }
+
+// Contrast-focused adjustment for 1-bit thumbnails/covers across all themes:
+// avoids gamma-0.5 washout and biases midtones slightly darker for crisp E-Ink blacks.
+int adjustPixel1Bit(int gray) {
+  if (gray <= 52) return 0;
+  if (gray >= 232) return 255;
+  int adjusted = ((gray - 140) * 145) / 100 + 128;
+  if (adjusted <= 52) return 0;
+  if (adjusted >= 232) return 255;
+  return adjusted;
+}
 // Simple quantization without dithering - divide into 4 levels
 // The thresholds are fine-tuned to the X4 display
 uint8_t quantizeSimple(int gray) {

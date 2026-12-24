@@ -260,6 +260,7 @@ StagedHashResult verifyStagedHash(HalFile& file, const char* expectedHex, size_t
   mbedtls_sha256_init(&shaCtx);
   mbedtls_sha256_starts(&shaCtx, /*is224=*/0);
   size_t remaining = size;
+  size_t chunks = 0;
   while (remaining > 0) {
     const size_t want = std::min(remaining, OTA_HASH_CHUNK);
     const int read = file.read(buffer.get(), want);
@@ -270,6 +271,7 @@ StagedHashResult verifyStagedHash(HalFile& file, const char* expectedHex, size_t
     }
     mbedtls_sha256_update(&shaCtx, buffer.get(), want);
     remaining -= want;
+    if ((++chunks & 0x0F) == 0) delay(1);
   }
 
   uint8_t digest[32];

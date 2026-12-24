@@ -295,13 +295,19 @@ void FileBrowserActivity::loadFiles() {
   loadFilesLocked();
 }
 
+namespace {
+FinishedBookCache sFinishedBookCache;
+}  // namespace
+
+void FileBrowserActivity::invalidateFinishedCache() { sFinishedBookCache.clear(); }
+
 bool FileBrowserActivity::isFinishedBook(const std::string& entry, const std::string& fullPath) {
   if (mode != Mode::Books || entry.empty() || UITheme::getFileIcon(entry) != UIIcon::Book) return false;
   const auto key = static_cast<uint32_t>(std::hash<std::string>{}(fullPath));
   bool finished = false;
-  if (finishedCache.lookup(key, finished)) return finished;
+  if (sFinishedBookCache.lookup(key, finished)) return finished;
   finished = BookActions::isBookCompletedForList(fullPath);
-  finishedCache.store(key, finished);
+  sFinishedBookCache.store(key, finished);
   return finished;
 }
 
@@ -313,7 +319,6 @@ void FileBrowserActivity::onFrontlightPanelClosed() {
 
 void FileBrowserActivity::loadFilesLocked() {
   swipeDelete.close();
-  markFinishedRowsStale();
   usingIndex = false;
   clearIndexNameCache();
   fileListMemoryLimited = false;
@@ -411,6 +416,7 @@ bool FileBrowserActivity::handleFrontlightPanelResult(const FrontlightPanelResul
 }
 
 void FileBrowserActivity::onEnter() {
+  renderedTopIndex = -1;
   {
     RenderLock lock(*this);
     filenameFontSystem.ensureLoaded(renderer);
@@ -1542,19 +1548,21 @@ void FileBrowserActivity::buildListScreen(UiApp::ScreenType& screen) {
   }
   const size_t drawCount = std::min<size_t>(visibleRows, totalEntries - static_cast<size_t>(topIndex));
   actionWindowFirst = usesVirtualList ? 0 : static_cast<size_t>(topIndex);
-  if (finishedRowsStale.exchange(false, std::memory_order_acq_rel)) finishedCache.clear();
+  if (finishedRowsStale.exchange(false, std::memory_order_acq_rel)) sFinishedBookCache.clear();
 
-  // Only materialize the visible window. Large folders continue to use
-  // FileIndex instead of duplicating every filename on the heap for UI rows.
-  std::vector<std::string> names(drawCount);
-  std::vector<std::string> values(drawCount);
-  std::vector<fui::ListItem> items;
-  items.reserve(drawCount);
+  // Only materialize the visible window, reusing scratch vectors across repaints.
+  rowNamesScratch_.resize(drawCount);
+  rowValuesScratch_.resize(drawCount);
+  listItemsScratch_.clear();
+  listItemsScratch_.reserve(drawCount);
+  auto& names = rowNamesScratch_;
+  auto& values = rowValuesScratch_;
+  auto& items = listItemsScratch_;
   for (size_t i = 0; i < drawCount; i++) {
     const size_t entryIndex = static_cast<size_t>(topIndex) + i;
     const std::string entry = entryNameAt(entryIndex);
     names[i] = getFileName(entry);
-    if (SETTINGS.hideFileExtension == 0) values[i] = getFileExtension(entry);
+    values[i] = (SETTINGS.hideFileExtension == 0) ? getFileExtension(entry) : std::string{};
     const std::string fullPath = buildFullPath(basepath, entry);
     if (isPinnedBootFavorite(fullPath)) {
       values[i] = values[i].empty() ? "⏻" : "⏻ " + values[i];
@@ -1638,7 +1646,7 @@ void FileBrowserActivity::render(RenderLock&&) {
   }
 
   uiReady = false;
-  for (int pass = 0; pass < 8; ++pass) {
+  for (int pass = 0; pass < 2; ++pass) {
     renderUiApp(app, uiTarget);
     if (!listNav.consumeRebuildNeeded()) break;
   }
@@ -1673,10 +1681,24 @@ void FileBrowserActivity::render(RenderLock&&) {
   }
 
   if (pendingCompletedFeedback) {
+    renderedTopIndex = -1;
     GUI.drawPopup(renderer, completedFeedbackIsFinished ? tr(STR_MARKED_FINISHED) : tr(STR_MARKED_UNFINISHED));
   }
 
-  renderer.displayBuffer();
+  const bool listWindowOnly = renderedTopIndex == listNav.top && renderedEntryCount == visibleEntries &&
+                              renderedBasepath == basepath && !pendingCompletedFeedback && mode != Mode::PickFirmware;
+  if (listWindowOnly) {
+    const int listTop = header.y + header.height;
+    const int listH = renderer.getScreenHeight() - UITheme::getButtonHintsReserve(renderer) - listTop;
+    renderer.displayWindow(0, listTop, renderer.getScreenWidth(), listH);
+  } else {
+    renderer.displayBuffer();
+  }
+  if (!pendingCompletedFeedback) {
+    renderedTopIndex = listNav.top;
+    renderedEntryCount = visibleEntries;
+    renderedBasepath = basepath;
+  }
 }
 
 size_t FileBrowserActivity::findEntry(const std::string& name) {

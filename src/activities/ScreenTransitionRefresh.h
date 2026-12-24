@@ -15,7 +15,8 @@ class ScreenTransitionRefresh {
     const bool screenChanged = !hasRendered_ || screenState != lastScreenState_;
     lastScreenState_ = screenState;
     hasRendered_ = true;
-    return screenChanged && !gpio.deviceIsX3() && !BoardConfig::isMetalioEInk4() && !BoardConfig::isX4Classic()
+    return screenChanged && !gpio.deviceIsX3() && !BoardConfig::isMetalioEInk4() && !BoardConfig::isX4Classic() &&
+                   !BoardConfig::isX4Pro()
                ? HalDisplay::HALF_REFRESH
                : HalDisplay::FAST_REFRESH;
   }

@@ -21,6 +21,7 @@ class FileBrowserActivity final : public Activity {
  public:
   // Picker modes return their selected path via ActivityResult.
   enum class Mode { Books, PickFirmware, PickDirectory };
+  static void invalidateFinishedCache();
 
  private:
   // FreeInkApp hosts the file list (themed rows, icons, touch routing); the
@@ -88,15 +89,23 @@ class FileBrowserActivity final : public Activity {
   std::atomic<bool> uiReady{false};
   int visibleRows = 1;  // rows per page at the current scale; set by the screen builder
   int topIndex = 0;     // viewport scroll position, decoupled from the selection
+  int renderedTopIndex = -1;
+  size_t renderedEntryCount = SIZE_MAX;
+  std::string renderedBasepath;
   // The current FreeInkUI action payload is int16_t. For larger folders the
   // renderer supplies a local row number and this records its absolute base.
   size_t actionWindowFirst = 0;
   freeink::ui::ListNav listNav;
   // Finished state of drawn books, owned by the render task. Actions that may
   // change a book's status run on the main loop and only raise the stale flag.
-  FinishedBookCache finishedCache;
   std::atomic<bool> finishedRowsStale{false};
-  void markFinishedRowsStale() { finishedRowsStale.store(true, std::memory_order_release); }
+  std::vector<std::string> rowNamesScratch_;
+  std::vector<std::string> rowValuesScratch_;
+  std::vector<freeink::ui::ListItem> listItemsScratch_;
+  void markFinishedRowsStale() {
+    invalidateFinishedCache();
+    finishedRowsStale.store(true, std::memory_order_release);
+  }
   bool isFinishedBook(const std::string& entry, const std::string& fullPath);
 
   static void listScreen(UiApp::ScreenType& screen, void* user);

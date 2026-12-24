@@ -1,3 +1,102 @@
+## [v0.68] - 2026-12-24
+
+### Đã tối ưu (Optimized)
+- **Đọc nhanh tiến độ % từ `book.bin` (`BookMetadataCache::readProgressSizes`, `RecentBookProgress`)**: Port từ CrossPoint `#4634` — đọc thẳng kích thước spine cần thiết từ `book.bin` thay vì gọi `BookMetadataCache::load()` (tránh đọc toàn bộ metadata strings và bảng window).
+- **Cấp phát động bộ đệm prefix TTF trong PSRAM (`HalScalableFont::computeTtfPrefixBytes`)**: Port từ CrossPoint `#4583` — đọc bảng thư mục `sfnt` của file `.ttf` để cấp phát đúng kích thước bảng lookup (`cmap`, `loca`, `hmtx`, `kern`...) thay vì cấp cứng 1 MB/face, giải phóng nhiều MB PSRAM khi dùng font TTF nhiều style.
+
+## [v0.67] - 2026-12-24
+
+### Đã tối ưu (Optimized)
+- **Dựng sẵn 4 trang đầu khi mở chương ở chế độ Incremental (`EpubReaderActivity`)**: Mở rộng `initialReadyTarget = target + 3` trong lần build tương tác đầu tiên để đảm bảo có sẵn 4 trang liên tiếp ngay khi vào chương, không bị bật popup Indexing ở trang thứ 3 khi `render()` giữ `RenderLock`.
+
+## [v0.66] - 2026-12-24
+
+### Đã tối ưu (Optimized)
+- **Bộ đệm dựng trang Incremental (`EpubReaderActivity`)**: Nâng ngưỡng ưu tiên dàn trang phía trước từ `+2` lên `+6` trang trước khi chạy `prewarmSomeMore()`, tăng tốc build nền lên `2` trang/lượt trên X4 Classic, và nâng `PARTIAL_REBUILD_START_MARGIN` từ `15` lên `20` để đọc liên tục nhiều trang đầu không bị khựng chờ.
+
+## [v0.65] - 2026-12-24
+
+### Đã sửa (Fixed)
+- **Gộp helper `ReaderUtils::refreshCountdownAfterPopup()`**: Sửa `EpubReaderActivity::showBuildPopup()` (nhánh Incremental) vốn vẫn đặt cứng `pagesUntilFullRefresh = 1`, đồng bộ cùng `showIndexingPopup()` và `ReaderActivity::initialRefreshCountdown()` để tôn trọng `REFRESH_NEVER` và tránh `HALF_REFRESH` ngoài ý muốn.
+- **Sửa `BookCacheUtils::pruneEmptyBookCacheDirectories()`**: Dùng `clearBookCacheDirectoryPreservingStats()` thay cho `Storage.removeDir()` (vốn thất bại nếu thư mục cache không có `progress.bin` nhưng vẫn chứa `cover.bmp`/`book.bin`), và mở rộng vùng ứng viên (`maxDeletePerRun * 3`) để không bị kẹt bởi các thư mục có `progress.bin` ở đầu danh sách.
+
+## [v0.64] - 2026-12-24
+
+### Đã sửa (Fixed)
+- **Tôn trọng tắt Refresh định kỳ (`REFRESH_NEVER`) sau popup Indexing**: Không ép `pagesUntilFullRefresh = 2` (gây `HALF_REFRESH` ở trang kế tiếp) khi người dùng đang tắt Refresh định kỳ (`SETTINGS.getRefreshFrequency() == INT_MAX`).
+
+## [v0.63] - 2026-12-23
+
+### Đã sửa & tối ưu (Fixed & Optimized)
+- **Mở sách EPUB (`Home → EpubReader`)**: Giữ `FAST_REFRESH` cho trang đầu tiên ngay sau popup *Đang mở / Đang lập chỉ mục* (`ReaderActivity::openingPopupShown` + `pagesUntilFullRefresh = 2`), dời lượt `HALF_REFRESH` dọn màn hình sang trang 2 để loại bỏ ~1.2–1.5 giây chờ `HALF_REFRESH` khi vừa bấm vào sách.
+- **Cache Home (`HomeActivity`)**: Bổ sung `uiScale`, `orientation` và kích thước màn hình vào key cache ảnh bìa/nền trong PSRAM; mở rộng `recentCacheMatches` kiểm tra toàn bộ các sách gần đây đang hiển thị thay vì chỉ sách đầu.
+- **Ngắt dòng TXT NFD (`TxtReaderActivity`)**: Snap `bestBreak` về biên grapheme khi gặp dấu tổ hợp NFD.
+- **SD Nav Profiler (`ActivityManager`)**: Bắt đúng nhánh `PopHome` immediate, bỏ `snprintf` khỏi critical section, tách rõ `time_to_first_render_ms` và `render_ms`.
+- **Lưu tiến trình khi bấm nguồn (`ActivityManager::goToSleep`, `SleepActivity`, `EpubReaderUtils`, `SleepCollage`, `BookCacheUtils`)**:
+  - Đảo thứ tự trong `goToSleep()` để luôn lưu tiến trình (`exitActivity()`) **trước** khi `SleepActivity::onEnter()` thao tác SD/decode ảnh màn hình chờ (chỉ chụp framebuffer RAM trước cho chế độ `OVERLAY`).
+  - Thêm `resetTaskWatchdogIfSubscribed()` trong `goToSleep()` và vòng lặp `SleepCollage` để tránh reset WDT khi `/.crosspoint` có nhiều thư mục.
+  - Bỏ `Storage.exists()` thừa trong `readProgressSlot()`, log chi tiết heap khi `saveProgress()` lỗi.
+  - Tự động dọn tối đa 10 thư mục cache rỗng (không có tiến trình/stats, không nằm trong Recent Books) khi khởi động nguội nếu `/.crosspoint` vượt quá 60 thư mục.
+
+## [v0.62] - 2026-12-23
+
+### Đã tối ưu (Optimized)
+- **Reader → Home (`HomeActivity::invalidateBookCache`)**: Chỉ làm mới dữ liệu cache (tiến độ, stats, tên chương) của đúng cuốn sách vừa đọc thay vì xoá toàn bộ `HomeSessionCache`, tránh đọc lại metadata/bìa cả danh sách sách gần đây từ SD khi thoát Reader về Home.
+- **Vẽ màn hình Home (`HomeSessionCache` PSRAM Cover Buffer)**: Giữ snapshot vùng ảnh bìa/nền Home trong PSRAM xuyên suốt phiên chuyển màn hình (`FileBrowser / Library / Settings / Reader → Home`), bỏ qua việc mở/giải mã lại file BMP và lượt grayscale lặp lại mỗi lần quay về Home.
+
+## [v0.61] - 2026-12-23
+
+### Đã tối ưu (Optimized)
+- **Chuyển màn hình Home ↔ File Browser / Reader → Home**:
+  - Cache kết quả `BookmarkStore::hasAnyBookmarks()` và `ClippingStore::hasAnyClippings()` theo phiên (chỉ quét lại khi có thay đổi) để bỏ 2 lượt quét thư mục SD mỗi lần về Home.
+  - Lưu `finishedCache` của `FileBrowserActivity` xuyên suốt phiên chạy (chỉ xoá khi thoát sách hoặc đổi trạng thái sách) để vào lại File Browser không đọc lại stats từng cuốn.
+  - Lưu cache cấp phiên (`HomeSessionCache`) cho danh sách sách gần đây, stats, tiến độ đọc và số trang khi quay về Home mà dữ liệu sách gần đây chưa thay đổi.
+
+## [v0.60] - 2026-12-23
+
+### Đã tối ưu (Optimized)
+- **Home (`HomeActivity`)**: Kích hoạt cache theo từng sách gần đây (`stats`, `progress`, `chapterTitle`, `pageProgress`) thay vì đọc SD lặp lại mỗi lần bấm chuyển sách.
+- **Thư viện (`LibraryActivity`, `LibraryIndexFile`)**: Chuyển `applyFilter()` sang quét tuần tự theo chunk 32 bản ghi + cache bitmask trạng thái đã đọc xong (`completedBits`) để loại bỏ seek ngẫu nhiên trên SD.
+- **Lật trang EPUB (`EpubReaderActivity`, `Section`, `Page`)**:
+  - Kiểm tra và blit `nextPageFrameCache` *trước* `section->loadPage()` để bỏ qua đọc SD, deserialize, đếm từ và `clearScreen()` khi prefetch hit.
+  - Dùng PSRAM snapshot 48 KB khi `buildSomeMore()` mượn framebuffer thay vì render lại cả trang.
+  - Chỉ chạy `refreshChapterGroupEstimate()` khi status bar hiển thị số trang chương.
+  - Cache bảng `referenceTextOffset` LUT trong `Section` (mở file 1 lần/chương thay vì mỗi lần lật trang) và cache cờ `hasImages()` / `hasText()` trong `Page`.
+- **Đọc TXT (`TxtReaderActivity`)**: Tái dùng member scratch 8 KB cho `renderPage()`, bỏ `line.substr` lặp lại và dùng binary search trên biên grapheme khi ngắt dòng.
+- **Prewarm Font (`FontCacheManager`)**: Thay linear search `O(n²)` trong `recordText()` bằng bảng băm open-addressing 1024 slot `O(1)`.
+
+## [v0.59] - 2026-12-23
+
+### Đã sửa (Fixed)
+- **Nút step trong Drawer (`EpubReaderDrawerActivity::onStepEvent`)**: Sửa lỗi gọi lặp `adjustActiveSlider` khiến mỗi lần bấm `+`/`-` ở mục `Vị trí dòng kẻ (px)` nhảy 2 bước thay vì 1; ẩn mục `Vị trí dòng kẻ (px)` khi `Nền trang` đang tắt.
+- **Độ chính xác nền trang & Preview (`ReaderUtils.h`, `TouchReaderPreviewModel.h`, `EpubReaderActivity.cpp`, `TxtReaderActivity.cpp`)**: Dùng chung helper làm tròn `CrossPointSettings::scaledLineHeight`, ưu tiên buffer đường kẻ cho dòng chữ trước filler (`kMaxUnderlines = 128`), đồng bộ pha filler/fallback, tránh `clearScreen()` của opening feedback xoá mất nền trang TXT, bỏ giới hạn 64 dòng TXT, dùng member buffer + `sourceYOffset` + `imageRanges` cho preview, và đồng bộ `README.md` sang `v0.59`.
+
+## [v0.58] - 2026-12-23
+
+### Đã sửa (Fixed)
+- **Cache trang kế tiếp (`EpubReaderActivity::computeDynamicSig`)**: Bổ sung `SETTINGS.pageBackgroundOffset` vào `dynamicSig` để trang dựng sẵn trong PSRAM (`nextPageFrameCache`) cập nhật đúng ngay khi thay đổi vị trí dòng kẻ.
+- **Offset âm trong `ReaderUtils::drawPageBackground`**: Kẹp tối thiểu `baselineY + 1` khi người dùng kéo offset âm để đường kẻ không bị bộ lọc `insideGlyphBody` xoá mất.
+
+## [v0.57] - 2026-12-23
+
+### Đã sửa (Fixed)
+- **Preview nền trang đọc sách (`EpubReaderDrawerActivity`)**: Dùng trực tiếp bố cục dòng của trang đang đọc (`renderSource` + `collectSourceBgLines`) để vẽ preview nền trang khi thay đổi `Nền trang` hoặc `Vị trí dòng kẻ (px)`, giúp preview khớp 1:1 với trang đọc thực tế.
+
+## [v0.56] - 2026-12-23
+
+### Đã thêm (Added)
+- **Tùy chỉnh vị trí dòng kẻ nền theo pixel (`pageBackgroundOffset`)**: Bổ sung mục `Vị trí dòng kẻ (px)` (`-5 px` đến `+10 px`, mặc định `0 px` theo Cách 1) trong tab Layout của menu đọc sách, áp dụng cho toàn bộ 8 chế độ nền (chấm, gạch đứt, dòng kẻ, ô ly) kèm preview trực tiếp.
+
+## [v0.55] - 2026-12-23
+
+### Đã cải thiện (Improved)
+- **Vị trí đường kẻ nền đọc sách (`ReaderUtils::drawPageBackground`)**: Chốt vị trí đường kẻ tại `baselineY + max(4, ascender / 5)` (ngay dưới dấu nặng tiếng Việt, đồng đều từ tiêu đề, các dòng giữa đến dòng cuối trang).
+
+## [v0.54] - 2026-12-23
+
+### Đã sửa (Fixed)
+- **Nền trang đọc sách (`ReaderUtils::drawPageBackground`)**: Khắc phục lỗi mất đường kẻ dòng cuối trang, đồng bộ khoảng hở dưới chân chữ giữa mọi dòng (không cắt vào chân chữ `g, p, q, y` và dấu nặng tiếng Việt), bỏ đường kẻ sát thanh trạng thái trên cùng, giới hạn lưới ô ly dọc trong vùng nội dung, tăng độ đậm nét hiển thị trên E-ink (`2px`/`3px` và chấm `2x2px`), và đồng bộ làm tròn chiều cao dòng + icon minh hoạ ở preview `EpubReaderDrawerActivity`.
+
 ## Chưa phát hành (Unreleased)
 
 ### Đã thêm (Added)

@@ -109,10 +109,12 @@ TEST(ReaderDrawerModel, CatalogOrderAndConditionalRowsMatchTouchDesign) {
   EXPECT_EQ(font.items[5], ReaderDrawerCatalogItem::GuideDots);
 
   const auto& layout = minimal[static_cast<size_t>(ReaderDrawerTab::Layout)];
-  EXPECT_EQ(layout.count, 9);
+  EXPECT_EQ(layout.count, 11);
   EXPECT_EQ(layout.items[0], ReaderDrawerCatalogItem::Margins);
-  EXPECT_EQ(layout.items[3], ReaderDrawerCatalogItem::Images);
-  EXPECT_EQ(layout.items[4], ReaderDrawerCatalogItem::Hyphenation);
+  EXPECT_EQ(layout.items[3], ReaderDrawerCatalogItem::PageBackground);
+  EXPECT_EQ(layout.items[4], ReaderDrawerCatalogItem::PageBackgroundOffset);
+  EXPECT_EQ(layout.items[5], ReaderDrawerCatalogItem::Images);
+  EXPECT_EQ(layout.items[6], ReaderDrawerCatalogItem::Hyphenation);
 
   const auto& minimalMore = minimal[static_cast<size_t>(ReaderDrawerTab::More)];
   EXPECT_EQ(minimalMore.count, 3);
@@ -355,4 +357,11 @@ TEST(ReaderDrawerModelTest, CharacterSpacingReservesPreviewAndUsesSliderInput) {
   EXPECT_TRUE(readerDrawerShowsSamplePreview(ReaderDrawerPane::CharacterSpacing, ReaderDrawerTab::Font,
                                              ReaderDrawerCatalogItem::CharacterSpacing));
   EXPECT_TRUE(readerDrawerSliderPreviewsText(ReaderDrawerPane::CharacterSpacing));
+}
+
+TEST(ReaderDrawerModelTest, PageBackgroundOffsetReservesPreviewAndUsesSliderInput) {
+  EXPECT_TRUE(readerDrawerStepChangesSettings(ReaderDrawerPane::PageBackgroundOffset));
+  EXPECT_TRUE(readerDrawerShowsSamplePreview(ReaderDrawerPane::PageBackgroundOffset, ReaderDrawerTab::Layout,
+                                             ReaderDrawerCatalogItem::PageBackgroundOffset));
+  EXPECT_TRUE(readerDrawerSliderPreviewsText(ReaderDrawerPane::PageBackgroundOffset));
 }

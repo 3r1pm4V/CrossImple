@@ -2025,6 +2025,11 @@ std::optional<uint32_t> Section::getTextOffsetForPage(const uint16_t page, const
   if (build_ && page < build_->pageIndex.size()) {
     return reference ? build_->pageIndex[page].referenceTextOffset : build_->pageIndex[page].visibleTextOffset;
   }
+  if (reference && cachedRefOffsetsLoaded_ && cachedRefOffsetsPartial_ == partial_) {
+    if (page >= cachedRefOffsets_.size()) return std::nullopt;
+    if (textLength && !partial_) *textLength = cachedRefTextLength_;
+    return cachedRefOffsets_[page];
+  }
   FsFile f;
   if (!Storage.openFileForRead("SCT", filePath, f)) return std::nullopt;
   const auto read = [&]() -> std::optional<uint32_t> {
@@ -2036,6 +2041,25 @@ std::optional<uint32_t> Section::getTextOffsetForPage(const uint16_t page, const
     uint32_t lutOffset = 0;
     if (!serialization::tryReadPod(f, lutOffset) || lutOffset < HEADER_SIZE) return std::nullopt;
     const uint64_t start = static_cast<uint64_t>(lutOffset) + (reference ? count * sizeof(uint32_t) : 0U);
+    if (reference) {
+      const uint64_t lutBytes = static_cast<uint64_t>(count) * sizeof(uint32_t);
+      const uint64_t end = start + lutBytes;
+      const uint64_t neededEnd = end + (!partial_ ? sizeof(uint32_t) : 0U);
+      if (neededEnd <= fileSize && count <= 4096 && f.seek(start)) {
+        cachedRefOffsets_.resize(count);
+        if (f.read(cachedRefOffsets_.data(), lutBytes) == static_cast<int>(lutBytes)) {
+          uint32_t len = 0;
+          if (partial_ || serialization::tryReadPod(f, len)) {
+            cachedRefTextLength_ = len;
+            cachedRefOffsetsLoaded_ = true;
+            cachedRefOffsetsPartial_ = partial_;
+            if (textLength && !partial_) *textLength = len;
+            return cachedRefOffsets_[page];
+          }
+        }
+        cachedRefOffsets_.clear();
+      }
+    }
     const uint64_t position = start + static_cast<uint32_t>(page) * sizeof(uint32_t);
     if (position + sizeof(uint32_t) > fileSize || !f.seek(position)) return std::nullopt;
     uint32_t offset = 0;

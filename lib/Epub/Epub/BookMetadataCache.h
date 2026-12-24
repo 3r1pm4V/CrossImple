@@ -134,6 +134,9 @@ class BookMetadataCache {
 
   // Reading phase (read mode)
   bool load();
+  // Read only the spine sizes needed for saved progress; avoids loading full metadata/windows.
+  static bool readProgressSizes(const std::string& cachePath, uint16_t spine, uint32_t& before, uint32_t& through,
+                                uint32_t& total);
   bool failedForLowMemory() const { return lowMemoryFailure; }
   SpineEntry getSpineEntry(int index);
   size_t getSpineCumulativeSize(int index);

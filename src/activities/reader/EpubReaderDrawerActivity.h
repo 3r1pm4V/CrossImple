@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "EpubReaderMenuModel.h"
+#include "ReaderUtils.h"
 #include "TouchReaderPreviewModel.h"
 #include "activities/Activity.h"
 #include "util/ButtonNavigator.h"
@@ -189,6 +190,8 @@ class EpubReaderDrawerActivity final : public Activity {
   std::atomic<bool> uiReady{false};
   int visibleRows = 1;
   freeink::ui::Rect drawerHandleRect{};
+  std::vector<ReaderUtils::PageBgLine> previewBgLinesBuffer;
+  std::vector<std::pair<int, int>> previewBgImageRangesBuffer;
 #if FREEINK_DEVICE_METALIO_EINK4
   unsigned long lastMp3PollMs = 0;
   bool lastMp3Active = false;
@@ -221,6 +224,7 @@ class EpubReaderDrawerActivity final : public Activity {
   void buildRows(UiApp::ScreenType& screen);
   void buildSimplePane(UiApp::ScreenType& screen);
   void buildCharacterSpacingPane(UiApp::ScreenType& screen);
+  void buildPageBackgroundOffsetPane(UiApp::ScreenType& screen);
   void buildSpacingPane(UiApp::ScreenType& screen);
   void buildMarginsPane(UiApp::ScreenType& screen);
   void buildPercentPane(UiApp::ScreenType& screen);

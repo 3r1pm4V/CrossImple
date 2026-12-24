@@ -563,6 +563,34 @@ bool BookMetadataCache::exists(const std::string& cachePath) {
   return Storage.exists((cachePath + bookBinFile).c_str());
 }
 
+bool BookMetadataCache::readProgressSizes(const std::string& cachePath, const uint16_t spine, uint32_t& before,
+                                          uint32_t& through, uint32_t& total) {
+  HalFile file;
+  if (!Storage.openFileForRead("BMC", cachePath + bookBinFile, file)) return false;
+  const uint64_t fileSize = file.size();
+  uint32_t magic = 0;
+  uint8_t version = 0;
+  uint32_t lut = 0;
+  uint16_t count = 0;
+  uint16_t toc = 0;
+  if (!serialization::tryReadPod(file, magic) || magic != BOOK_CACHE_MAGIC ||
+      !serialization::tryReadPod(file, version) || version != BOOK_CACHE_VERSION ||
+      !serialization::tryReadPod(file, lut) || !serialization::tryReadPod(file, count) ||
+      !serialization::tryReadPod(file, toc) || count == 0 || spine >= count || lut > fileSize) {
+    file.close();
+    return false;
+  }
+  if (!readSpineCumulativeSizeAt(file, lut, count - 1, total) || total == 0) {
+    file.close();
+    return false;
+  }
+  before = 0;
+  const bool ok = (spine == 0 || readSpineCumulativeSizeAt(file, lut, spine - 1, before)) &&
+                  readSpineCumulativeSizeAt(file, lut, spine, through) && before <= through && through <= total;
+  file.close();
+  return ok;
+}
+
 bool BookMetadataCache::load() {
   loaded = false;
   const auto bookBinPath = cachePath + bookBinFile;

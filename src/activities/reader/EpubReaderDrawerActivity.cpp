@@ -511,7 +511,14 @@ void EpubReaderDrawerActivity::onEnter() {
                                bookStatsEnabled});
   for (size_t tab = 0; tab < rootRows.size(); ++tab) {
     rootRows[tab].reserve(catalog[tab].count);
-    rootRows[tab].assign(catalog[tab].items.begin(), catalog[tab].items.begin() + catalog[tab].count);
+    rootRows[tab].clear();
+    for (uint8_t i = 0; i < catalog[tab].count; ++i) {
+      const auto item = catalog[tab].items[i];
+      if (item == RowId::PageBackgroundOffset && draft.pageBackground == CrossPointSettings::PAGE_BG_NONE) {
+        continue;
+      }
+      rootRows[tab].push_back(item);
+    }
   }
   if (!mappedInput.hasTouchHardware()) {
     buttonFocusActive = state.pane != ReaderDrawerPane::Root;
@@ -686,6 +693,7 @@ ReaderSettingsDraft EpubReaderDrawerActivity::captureSettings() {
   value.orientation = SETTINGS.orientation;
   value.paragraphAlignment = SETTINGS.paragraphAlignment;
   value.pageBackground = SETTINGS.pageBackground;
+  value.pageBackgroundOffset = SETTINGS.pageBackgroundOffset;
   value.textAntiAliasing = (SETTINGS.textAntiAliasing && !SETTINGS.fastPageTurn) ? 1 : 0;
   value.focusReadingEnabled = SETTINGS.focusReadingEnabled;
   value.guideReadingEnabled = SETTINGS.guideReadingEnabled;
@@ -715,6 +723,7 @@ void EpubReaderDrawerActivity::applySettings(const ReaderSettingsDraft& value) {
   SETTINGS.orientation = value.orientation;
   SETTINGS.paragraphAlignment = value.paragraphAlignment;
   SETTINGS.pageBackground = value.pageBackground;
+  SETTINGS.pageBackgroundOffset = std::min<uint8_t>(value.pageBackgroundOffset, CrossPointSettings::MAX_PAGE_BACKGROUND_OFFSET);
   SETTINGS.textAntiAliasing = value.textAntiAliasing ? 1 : 0;
   SETTINGS.fastPageTurn = value.textAntiAliasing ? 0 : 1;
   SETTINGS.focusReadingEnabled = value.focusReadingEnabled;
@@ -801,6 +810,12 @@ void EpubReaderDrawerActivity::onSliderEvent(const fui::ActionEvent& event, void
   const bool second = event.action == ACTION_SLIDER + 3;
   if (self->state.pane == ReaderDrawerPane::CharacterSpacing) {
     self->draft.characterSpacing = percentToByte(event.dragPermille, 0, CrossPointSettings::MAX_CHARACTER_SPACING);
+  } else if (self->state.pane == ReaderDrawerPane::PageBackgroundOffset) {
+    self->draft.pageBackgroundOffset =
+        percentToByte(event.dragPermille, 0, CrossPointSettings::MAX_PAGE_BACKGROUND_OFFSET);
+    self->markSettingChanged(ReaderSettingsChangeMask::Preview | ReaderSettingsChangeMask::NonLayout);
+    self->requestUpdate();
+    return;
   } else if (self->state.pane == ReaderDrawerPane::Spacing) {
     if (second) {
       self->draft.wordSpacing =
@@ -854,7 +869,10 @@ void EpubReaderDrawerActivity::onStepEvent(const fui::ActionEvent& event, void* 
   } else {
     self->adjustActiveSlider(event.value);
   }
-  self->markSettingChanged(ReaderSettingsChangeMask::Preview | ReaderSettingsChangeMask::Relayout);
+  self->markSettingChanged(ReaderSettingsChangeMask::Preview |
+                           (self->state.pane == ReaderDrawerPane::PageBackgroundOffset
+                                ? ReaderSettingsChangeMask::NonLayout
+                                : ReaderSettingsChangeMask::Relayout));
   self->requestUpdate();
 }
 
@@ -896,7 +914,10 @@ int16_t EpubReaderDrawerActivity::drawerHeight() const {
     const auto& theme = app.theme();
     // Fit the inline rows instead of retaining the old tall sheet's empty space.
     drawerHeight = static_cast<int16_t>(grabberBand + sheet.ruleWidth + tabBarHeight + theme.headerHeight +
-                                        (state.pane == ReaderDrawerPane::CharacterSpacing ? 1 : 2) *
+                                        ((state.pane == ReaderDrawerPane::CharacterSpacing ||
+                                          state.pane == ReaderDrawerPane::PageBackgroundOffset)
+                                             ? 1
+                                             : 2) *
                                             readerSliderRowHeight(uiTarget, theme, row) +
                                         theme.spaceMd + theme.spaceSm);
     drawerHeight = std::min<int16_t>(drawerHeight, renderer.getScreenHeight());
@@ -974,7 +995,11 @@ void EpubReaderDrawerActivity::buildDrawer(UiApp::ScreenType& screen) {
       row.captionGap = COMPACT_SLIDER_CAPTION_GAP;
       const int controlsHeight =
           screen.theme().headerHeight +
-          (state.pane == ReaderDrawerPane::CharacterSpacing ? 1 : 2) * readerSliderRowHeight(screen, row) +
+          ((state.pane == ReaderDrawerPane::CharacterSpacing ||
+            state.pane == ReaderDrawerPane::PageBackgroundOffset)
+               ? 1
+               : 2) *
+              readerSliderRowHeight(screen, row) +
           2 * (screen.target().lineHeight(screen.theme().smallText.font) + screen.theme().spaceSm) +
           screen.theme().spaceSm + sheet.ruleWidth + metrics.verticalSpacing;
       previewHeight = std::min(previewHeight, std::max(0, screen.body().height - controlsHeight));
@@ -1001,6 +1026,9 @@ void EpubReaderDrawerActivity::buildDrawer(UiApp::ScreenType& screen) {
       break;
     case ReaderDrawerPane::CharacterSpacing:
       buildCharacterSpacingPane(screen);
+      break;
+    case ReaderDrawerPane::PageBackgroundOffset:
+      buildPageBackgroundOffsetPane(screen);
       break;
     case ReaderDrawerPane::Spacing:
       buildSpacingPane(screen);
@@ -1186,6 +1214,24 @@ void EpubReaderDrawerActivity::buildCharacterSpacingPane(UiApp::ScreenType& scre
   row.decrement = ACTION_STEP;
   row.increment = ACTION_STEP;
   configureReaderSliderScale(row, "-5", "+5");
+  row.focused = !mappedInput.hasTouchHardware();
+  row.editing = row.focused && buttonSliderState.editing;
+  drawReaderSliderRow(screen, row);
+  if (!mappedInput.hasTouchHardware()) drawButtonSliderStepHints(screen, 1, 5, "");
+}
+
+void EpubReaderDrawerActivity::buildPageBackgroundOffsetPane(UiApp::ScreenType& screen) {
+  buildPaneHeader(screen);
+  char value[16];
+  CrossPointSettings::formatPageBackgroundOffset(draft.pageBackgroundOffset, value, sizeof(value));
+  ReaderSliderRowProps row;
+  row.value = value;
+  row.sliderValue = byteToPermille(draft.pageBackgroundOffset, 0, CrossPointSettings::MAX_PAGE_BACKGROUND_OFFSET);
+  row.sliderAction = ACTION_SLIDER;
+  row.max = 1000;
+  row.decrement = ACTION_STEP;
+  row.increment = ACTION_STEP;
+  configureReaderSliderScale(row, "-5", "+10");
   row.focused = !mappedInput.hasTouchHardware();
   row.editing = row.focused && buttonSliderState.editing;
   drawReaderSliderRow(screen, row);
@@ -1519,54 +1565,58 @@ static void drawPageBackgroundExampleIcon(GfxRenderer& renderer, const int mode,
 
   switch (mode) {
     case CrossPointSettings::PAGE_BG_DOTS_SPARSE: {
-      // 1. Chấm thưa
-      for (int x = startX; x <= endX; x += 10) {
-        renderer.drawPixel(x, cy, color);
+      // 1. Chấm thưa 2x2 px (cách nhau 6px)
+      for (int x = startX; x <= endX; x += 6) {
+        renderer.fillRect(x, cy - 1, 2, 2, color);
       }
       break;
     }
     case CrossPointSettings::PAGE_BG_DOTS_DENSE: {
-      // 2. Chấm đặc 2x2 px
-      for (int x = startX; x <= endX; x += 8) {
+      // 2. Chấm đặc 2x2 px (cách nhau 4px)
+      for (int x = startX; x <= endX; x += 4) {
         renderer.fillRect(x, cy - 1, 2, 2, color);
       }
       break;
     }
     case CrossPointSettings::PAGE_BG_DASH_LIGHT: {
-      // 3. Gạch đứt mảnh (4px gạch, 4px trống)
+      // 3. Gạch đứt mảnh (4px gạch, 4px trống, dày 2px)
       for (int x = startX; x <= endX; x += 8) {
-        renderer.drawLine(x, cy, std::min(x + 3, endX), cy, 1, color);
+        renderer.fillRect(x, cy - 1, std::min(4, endX - x + 1), 2, color);
       }
       break;
     }
     case CrossPointSettings::PAGE_BG_DASH_HEAVY: {
-      // 4. Gạch đứt đậm (6px gạch, 4px trống, dày 2px)
+      // 4. Gạch đứt đậm (6px gạch, 4px trống, dày 3px)
       for (int x = startX; x <= endX; x += 10) {
-        renderer.fillRect(x, cy - 1, std::min(6, endX - x + 1), 2, color);
+        renderer.fillRect(x, cy - 1, std::min(6, endX - x + 1), 3, color);
       }
       break;
     }
     case CrossPointSettings::PAGE_BG_LINE_LIGHT: {
-      // 5. Dòng kẻ mảnh 1px
-      renderer.drawLine(startX, cy, endX, cy, 1, color);
-      break;
-    }
-    case CrossPointSettings::PAGE_BG_LINE_HEAVY: {
-      // 6. Dòng kẻ đậm 2px
+      // 5. Dòng kẻ mảnh 2px
       renderer.fillRect(startX, cy - 1, sampleW, 2, color);
       break;
     }
+    case CrossPointSettings::PAGE_BG_LINE_HEAVY: {
+      // 6. Dòng kẻ đậm 3px
+      renderer.fillRect(startX, cy - 1, sampleW, 3, color);
+      break;
+    }
     case CrossPointSettings::PAGE_BG_GRID_SMALL: {
-      // 7. Lưới ô ly nhỏ (4 ô vuông 12x12 cạnh nhau)
+      // 7. Lưới ô ly chấm (4 ô vuông 12x12 cạnh nhau)
       constexpr int kCell = 12;
       constexpr int kCount = 4;
       constexpr int kGridW = kCell * kCount;
       const int bx = rowX + (rowW - kGridW) / 2;
       const int by = cy - (kCell / 2);
-      renderer.drawLine(bx, by, bx + kGridW, by, 1, color);
-      renderer.drawLine(bx, by + kCell, bx + kGridW, by + kCell, 1, color);
+      for (int x = bx; x <= bx + kGridW; x += 4) {
+        renderer.fillRect(x, by, 2, 2, color);
+        renderer.fillRect(x, by + kCell, 2, 2, color);
+      }
       for (int x = bx; x <= bx + kGridW; x += kCell) {
-        renderer.drawLine(x, by, x, by + kCell, 1, color);
+        for (int y = by; y <= by + kCell; y += 4) {
+          renderer.fillRect(x, y, 2, 2, color);
+        }
       }
       break;
     }
@@ -1832,6 +1882,9 @@ void EpubReaderDrawerActivity::activateRow(const RowId row) {
   switch (row) {
     case RowId::CharacterSpacing:
       openPane(ReaderDrawerPane::CharacterSpacing);
+      return;
+    case RowId::PageBackgroundOffset:
+      openPane(ReaderDrawerPane::PageBackgroundOffset);
       return;
     case RowId::ReaderFont:
       openPane(ReaderDrawerPane::ReaderFont);
@@ -2261,12 +2314,21 @@ void EpubReaderDrawerActivity::selectEnumOption(const int index) {
       previewedEnumOptionIndex = -1;
       markSettingChanged(ReaderSettingsChangeMask::Preview | ReaderSettingsChangeMask::Relayout);
       break;
-    case RowId::PageBackground:
+    case RowId::PageBackground: {
       draft.pageBackground = value;
       enumOptionSelectedIndex = static_cast<int16_t>(index);
       previewedEnumOptionIndex = -1;
+      auto& layoutRows = rootRows[static_cast<size_t>(ReaderDrawerTab::Layout)];
+      const auto bgIt = std::find(layoutRows.begin(), layoutRows.end(), RowId::PageBackground);
+      const auto offIt = std::find(layoutRows.begin(), layoutRows.end(), RowId::PageBackgroundOffset);
+      if (draft.pageBackground == CrossPointSettings::PAGE_BG_NONE) {
+        if (offIt != layoutRows.end()) layoutRows.erase(offIt);
+      } else if (offIt == layoutRows.end() && bgIt != layoutRows.end()) {
+        layoutRows.insert(bgIt + 1, RowId::PageBackgroundOffset);
+      }
       markSettingChanged(ReaderSettingsChangeMask::Preview | ReaderSettingsChangeMask::NonLayout);
       break;
+    }
     case RowId::PublisherFonts:
       draft.publisherFonts = value;
       markSettingChanged(ReaderSettingsChangeMask::Relayout);
@@ -2513,6 +2575,9 @@ void EpubReaderDrawerActivity::adjustActiveSlider(const int delta) {
   if (state.pane == ReaderDrawerPane::CharacterSpacing) {
     draft.characterSpacing =
         std::clamp<int>(draft.characterSpacing + delta, 0, CrossPointSettings::MAX_CHARACTER_SPACING);
+  } else if (state.pane == ReaderDrawerPane::PageBackgroundOffset) {
+    draft.pageBackgroundOffset =
+        std::clamp<int>(draft.pageBackgroundOffset + delta, 0, CrossPointSettings::MAX_PAGE_BACKGROUND_OFFSET);
   } else if (state.pane == ReaderDrawerPane::Spacing) {
     draft.lineHeightPercent = CrossPointSettings::clampedLineHeightPercent(static_cast<uint8_t>(
         std::clamp<int>(draft.lineHeightPercent + delta, CrossPointSettings::MIN_LINE_HEIGHT_PERCENT,
@@ -2533,6 +2598,13 @@ void EpubReaderDrawerActivity::adjustButtonSlider(const int delta) {
     const uint8_t previous = draft.characterSpacing;
     adjustActiveSlider(delta);
     changed = previous != draft.characterSpacing;
+  } else if (state.pane == ReaderDrawerPane::PageBackgroundOffset) {
+    const uint8_t previous = draft.pageBackgroundOffset;
+    adjustActiveSlider(delta);
+    if (previous != draft.pageBackgroundOffset) {
+      markSettingChanged(ReaderSettingsChangeMask::Preview | ReaderSettingsChangeMask::NonLayout);
+    }
+    return;
   } else if (state.pane == ReaderDrawerPane::Spacing) {
     if (buttonSliderState.focus == 0) {
       const uint8_t value = CrossPointSettings::clampedLineHeightPercent(static_cast<uint8_t>(
@@ -2660,15 +2732,8 @@ void EpubReaderDrawerActivity::renderPreviewText(const ReaderSettingsDraft& prev
                             previewSettings.screenMarginVertical == sourceSettings.screenMarginVertical &&
                             previewSettings.screenMarginHorizontal == sourceSettings.screenMarginHorizontal &&
                             previewSettings.paragraphAlignment == sourceSettings.paragraphAlignment &&
-                            previewSettings.pageBackground == sourceSettings.pageBackground &&
                             previewSettings.focusReadingEnabled == sourceSettings.focusReadingEnabled &&
                             previewSettings.guideReadingEnabled == sourceSettings.guideReadingEnabled;
-  if (sourceLayout && EpubReaderPreviewModel::RETAINS_SOURCE_BLOCKS) {
-    renderer.beginTextClip(safe.x, clipTop, safe.width, clipHeight);
-    previewModel->renderSource(renderer, previewFontId, ReaderUtils::readerForegroundBlack());
-    renderer.endTextClip();
-    return;
-  }
   int orientedTop, orientedRight, orientedBottom, orientedLeft;
   renderer.getOrientedViewableTRBL(&orientedTop, &orientedRight, &orientedBottom, &orientedLeft);
   (void)orientedBottom;
@@ -2679,14 +2744,38 @@ void EpubReaderDrawerActivity::renderPreviewText(const ReaderSettingsDraft& prev
   const int previewXOffset = orientedLeft + previewSettings.screenMarginHorizontal;
   const int previewWidth = std::max(1, renderer.getScreenWidth() - orientedLeft - orientedRight -
                                            static_cast<int>(previewSettings.screenMarginHorizontal) * 2);
+  if (sourceLayout && EpubReaderPreviewModel::RETAINS_SOURCE_BLOCKS) {
+    renderer.beginTextClip(safe.x, clipTop, safe.width, clipHeight);
+    if (previewSettings.pageBackground != CrossPointSettings::PAGE_BG_NONE) {
+      const int lineHeight = renderer.getLineHeight(previewFontId);
+      const int effectiveLineHeight =
+          CrossPointSettings::scaledLineHeight(lineHeight, previewSettings.lineHeightPercent);
+      const int ascender = renderer.getFontAscenderSize(previewFontId);
+      previewModel->collectSourceBgLines(renderer, previewFontId, previewBgLinesBuffer);
+      previewModel->collectSourceImageRanges(previewBgImageRangesBuffer);
+      const int sourceBgStartY = previewModel->getSourceYOffset();
+      const int sourceBgHeight = std::max(0, clipBottom - sourceBgStartY);
+      ReaderUtils::drawPageBackground(
+          renderer, previewXOffset, sourceBgStartY, previewWidth, sourceBgHeight, effectiveLineHeight, ascender,
+          previewSettings.pageBackground, ReaderUtils::readerForegroundBlack(), previewBgLinesBuffer,
+          previewBgImageRangesBuffer, CrossPointSettings::pageBackgroundOffsetPx(previewSettings.pageBackgroundOffset));
+    }
+    previewModel->renderSource(renderer, previewFontId, ReaderUtils::readerForegroundBlack());
+    renderer.endTextClip();
+    return;
+  }
   renderer.beginTextClip(safe.x, clipTop, safe.width, clipHeight);
   if (previewSettings.pageBackground != CrossPointSettings::PAGE_BG_NONE) {
     const int lineHeight = renderer.getLineHeight(previewFontId);
-    const int effectiveLineHeight = (lineHeight * previewSettings.lineHeightPercent) / 100;
+    const int effectiveLineHeight =
+        CrossPointSettings::scaledLineHeight(lineHeight, previewSettings.lineHeightPercent);
     const int ascender = renderer.getFontAscenderSize(previewFontId);
-    ReaderUtils::drawPageBackground(renderer, previewXOffset, previewYOffset, previewWidth, clipHeight,
+    const int bgStartY = previewYOffset + previewModel->getFirstLineY();
+    const int bgHeight = std::max(0, clipBottom - bgStartY);
+    ReaderUtils::drawPageBackground(renderer, previewXOffset, bgStartY, previewWidth, bgHeight,
                                     effectiveLineHeight, ascender, previewSettings.pageBackground,
-                                    ReaderUtils::readerForegroundBlack());
+                                    ReaderUtils::readerForegroundBlack(), {}, {},
+                                    CrossPointSettings::pageBackgroundOffsetPx(previewSettings.pageBackgroundOffset));
   }
   previewModel->renderText(
       renderer, previewFontId, previewXOffset, previewYOffset, previewWidth, previewSettings.lineHeightPercent,
@@ -2714,11 +2803,12 @@ void EpubReaderDrawerActivity::renderSamplePreviewText(const ReaderSettingsDraft
   renderer.beginTextClip(area.x + marginX, top, width, std::max(0, textHeight - marginY * 2));
   if (settings.pageBackground != CrossPointSettings::PAGE_BG_NONE) {
     const int lineHeight = renderer.getLineHeight(fontId);
-    const int effectiveLineHeight = (lineHeight * settings.lineHeightPercent) / 100;
+    const int effectiveLineHeight = CrossPointSettings::scaledLineHeight(lineHeight, settings.lineHeightPercent);
     const int ascender = renderer.getFontAscenderSize(fontId);
     ReaderUtils::drawPageBackground(renderer, area.x + marginX, top, width, std::max(0, textHeight - marginY * 2),
                                     effectiveLineHeight, ascender, settings.pageBackground,
-                                    ReaderUtils::readerForegroundBlack());
+                                    ReaderUtils::readerForegroundBlack(), {}, {},
+                                    CrossPointSettings::pageBackgroundOffsetPx(settings.pageBackgroundOffset));
   }
   previewModel->renderText(renderer, fontId, area.x + marginX, top, width, settings.lineHeightPercent,
                            settings.wordSpacing, settings.paragraphAlignment, settings.focusReadingEnabled,
@@ -3168,6 +3258,8 @@ const char* EpubReaderDrawerActivity::paneTitle() const {
       return tr(STR_FONT_FAMILY);
     case ReaderDrawerPane::CharacterSpacing:
       return tr(STR_CHARACTER_SPACING);
+    case ReaderDrawerPane::PageBackgroundOffset:
+      return tr(STR_PAGE_BG_OFFSET);
     case ReaderDrawerPane::Spacing:
       return tr(STR_SPACING);
     case ReaderDrawerPane::Margins:
@@ -3220,6 +3312,8 @@ const char* EpubReaderDrawerActivity::rowLabel(const RowId row) const {
       return tr(STR_PARA_ALIGNMENT);
     case RowId::PageBackground:
       return tr(STR_PAGE_BACKGROUND);
+    case RowId::PageBackgroundOffset:
+      return tr(STR_PAGE_BG_OFFSET);
     case RowId::Hyphenation:
       return tr(STR_HYPHENATION);
     case RowId::PublisherPages:
@@ -3351,6 +3445,9 @@ const char* EpubReaderDrawerActivity::rowValue(const RowId row, char* buffer, co
     }
     case RowId::CharacterSpacing:
       CrossPointSettings::formatCharacterSpacing(draft.characterSpacing, buffer, bufferSize);
+      return buffer;
+    case RowId::PageBackgroundOffset:
+      CrossPointSettings::formatPageBackgroundOffset(draft.pageBackgroundOffset, buffer, bufferSize);
       return buffer;
     case RowId::FontSize:
       std::snprintf(buffer, bufferSize, "%upt", draft.readerFontPointSize);

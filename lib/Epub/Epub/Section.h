@@ -113,6 +113,10 @@ class Section {
   std::string binTmpPath() const { return filePath + ".part"; }
   std::unique_ptr<Page> loadPageAt(int page) const;
   std::optional<uint32_t> getTextOffsetForPage(uint16_t page, bool reference, uint32_t* textLength) const;
+  mutable std::vector<uint32_t> cachedRefOffsets_;
+  mutable uint32_t cachedRefTextLength_ = 0;
+  mutable bool cachedRefOffsetsLoaded_ = false;
+  mutable bool cachedRefOffsetsPartial_ = false;
   // Read a page already laid out by the in-progress build (page < build LUT size), from
   // the partially-written tmp .bin without disturbing the build's write cursor.
   std::unique_ptr<Page> loadPageDuringBuild(int page);

@@ -19,6 +19,12 @@
 #include <Memory.h>
 #include <Xtc.h>
 
+#if defined(CROSSINK_READER_SD_PROFILE)
+#include <Arduino.h>
+#include <cinttypes>
+#include <cstdio>
+#endif
+
 #include <algorithm>
 
 #include "CrossPointSettings.h"
@@ -53,11 +59,165 @@
 #include "util/FrontlightPanelActivity.h"
 #include "util/FullScreenMessageActivity.h"
 #include "util/SwipeAdjustment.h"
+#include "util/TaskWatchdog.h"
 #include "util/TwoFingerSwipe.h"
 
 namespace {
 constexpr uint32_t FILE_TRANSFER_MODE_MASK = 0xFF;
 constexpr uint32_t FILE_TRANSFER_RETURN_TO_READER = 1U << 8;
+
+#if defined(CROSSINK_READER_SD_PROFILE)
+struct NavProfileState {
+  bool active = false;
+  bool enterDone = false;
+  bool firstRenderDone = false;
+  bool isPopToHome = false;
+  uint32_t startMs = 0;
+  uint32_t exitMs = 0;
+  uint32_t enterMs = 0;
+  uint32_t enterEndMs = 0;
+  uint32_t renderStartMs = 0;
+  uint32_t renderEndMs = 0;
+  const Activity* targetActivity = nullptr;
+  char fromName[32] = {};
+  char toName[32] = {};
+  char action[16] = {};
+};
+
+portMUX_TYPE gNavProfMux = portMUX_INITIALIZER_UNLOCKED;
+NavProfileState gNavProf;
+
+void navProfCopyStr(char* dst, size_t dstSize, const char* src) {
+  if (!dst || dstSize == 0) return;
+  if (!src || !*src) {
+    dst[0] = '\0';
+    return;
+  }
+  size_t i = 0;
+  for (; i + 1 < dstSize && src[i] != '\0'; ++i) {
+    dst[i] = src[i];
+  }
+  dst[i] = '\0';
+}
+
+void navProfBegin(uint32_t startMs, const char* from, const char* to, const char* action, uint32_t exitMs,
+                  const Activity* target) {
+  taskENTER_CRITICAL(&gNavProfMux);
+  gNavProf.active = true;
+  gNavProf.enterDone = false;
+  gNavProf.firstRenderDone = false;
+  gNavProf.isPopToHome = false;
+  gNavProf.startMs = startMs;
+  gNavProf.exitMs = exitMs;
+  gNavProf.enterMs = 0;
+  gNavProf.enterEndMs = 0;
+  gNavProf.renderStartMs = 0;
+  gNavProf.renderEndMs = 0;
+  gNavProf.targetActivity = target;
+  navProfCopyStr(gNavProf.fromName, sizeof(gNavProf.fromName), from);
+  navProfCopyStr(gNavProf.toName, sizeof(gNavProf.toName), to);
+  navProfCopyStr(gNavProf.action, sizeof(gNavProf.action), action);
+  taskEXIT_CRITICAL(&gNavProfMux);
+}
+
+void navProfMarkPopToHome(uint32_t startMs, const char* from, uint32_t exitMs) {
+  taskENTER_CRITICAL(&gNavProfMux);
+  gNavProf.active = true;
+  gNavProf.enterDone = false;
+  gNavProf.firstRenderDone = false;
+  gNavProf.isPopToHome = true;
+  gNavProf.startMs = startMs;
+  gNavProf.exitMs = exitMs;
+  navProfCopyStr(gNavProf.fromName, sizeof(gNavProf.fromName), from);
+  navProfCopyStr(gNavProf.action, sizeof(gNavProf.action), "PopHome");
+  taskEXIT_CRITICAL(&gNavProfMux);
+}
+
+bool navProfConsumePopToHome(uint32_t& startMs, char* fromBuf, size_t fromSize, uint32_t& exitMs) {
+  taskENTER_CRITICAL(&gNavProfMux);
+  const bool matched = gNavProf.active && gNavProf.isPopToHome;
+  if (matched) {
+    startMs = gNavProf.startMs;
+    exitMs = gNavProf.exitMs;
+    navProfCopyStr(fromBuf, fromSize, gNavProf.fromName);
+    gNavProf.isPopToHome = false;
+  }
+  taskEXIT_CRITICAL(&gNavProfMux);
+  return matched;
+}
+
+void navProfMarkEnterDone(uint32_t enterMs, uint32_t enterEndMs) {
+  taskENTER_CRITICAL(&gNavProfMux);
+  if (gNavProf.active) {
+    gNavProf.enterMs = enterMs;
+    gNavProf.enterEndMs = enterEndMs;
+    gNavProf.enterDone = true;
+  }
+  taskEXIT_CRITICAL(&gNavProfMux);
+}
+
+void navProfRecordRender(const Activity* act, uint32_t renderStartMs, uint32_t renderEndMs) {
+  taskENTER_CRITICAL(&gNavProfMux);
+  if (gNavProf.active && !gNavProf.firstRenderDone && act == gNavProf.targetActivity) {
+    gNavProf.renderStartMs = renderStartMs;
+    gNavProf.renderEndMs = renderEndMs;
+    gNavProf.firstRenderDone = true;
+  }
+  taskEXIT_CRITICAL(&gNavProfMux);
+}
+
+void navProfFlushIfReady(const Activity* currentActivity) {
+  if (currentActivity && currentActivity->requiresExclusiveStorageLoop()) return;
+
+  NavProfileState snap;
+  bool ready = false;
+  taskENTER_CRITICAL(&gNavProfMux);
+  if (gNavProf.active && gNavProf.enterDone && gNavProf.firstRenderDone) {
+    snap = gNavProf;
+    gNavProf.active = false;
+    ready = true;
+  }
+  taskEXIT_CRITICAL(&gNavProfMux);
+
+  if (!ready) return;
+  if (strcmp(snap.toName, "UsbDrive") == 0) return;
+
+  HalFile file = Storage.open("/x4-nav-profile.csv", O_WRONLY | O_CREAT | O_APPEND);
+  if (!file) return;
+  const size_t initialSize = file.size();
+  constexpr size_t maxLogSize = 512 * 1024;
+  if (initialSize >= maxLogSize) {
+    file.close();
+    return;
+  }
+  if (initialSize == 0) {
+    static constexpr char header[] =
+        "uptime_ms,from,to,action,exit_ms,enter_ms,render_wait_ms,time_to_first_render_ms,render_ms,total_ms,"
+        "free_heap,largest_heap_block,free_psram\n";
+    if (file.write(header, sizeof(header) - 1) != sizeof(header) - 1) {
+      file.close();
+      return;
+    }
+  }
+  const int32_t renderWaitMs = static_cast<int32_t>(snap.renderStartMs) - static_cast<int32_t>(snap.enterEndMs);
+  const uint32_t timeToFirstRenderMs = snap.renderStartMs - snap.startMs;
+  const uint32_t renderMs = snap.renderEndMs - snap.renderStartMs;
+  const uint32_t totalMs = snap.renderEndMs - snap.startMs;
+  char row[240];
+  const int len = snprintf(
+      row, sizeof(row),
+      "%" PRIu32 ",%s,%s,%s,%" PRIu32 ",%" PRIu32 ",%" PRId32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 ",%" PRIu32
+      ",%" PRIu32 "\n",
+      snap.renderEndMs, snap.fromName[0] ? snap.fromName : "none", snap.toName[0] ? snap.toName : "none",
+      snap.action[0] ? snap.action : "?", snap.exitMs, snap.enterMs, renderWaitMs, timeToFirstRenderMs, renderMs,
+      totalMs, static_cast<uint32_t>(ESP.getFreeHeap()), static_cast<uint32_t>(ESP.getMaxAllocHeap()),
+      static_cast<uint32_t>(ESP.getFreePsram()));
+  if (len > 0 && static_cast<size_t>(len) < sizeof(row)) {
+    file.write(row, static_cast<size_t>(len));
+  }
+  file.close();
+}
+#endif
 
 #if FREEINK_DEVICE_METALIO_EINK4
 constexpr bool hasStickyReaderDetailsPanel() { return true; }
@@ -509,7 +669,14 @@ void ActivityManager::renderTaskLoop() {
       language_benchmark::beginFrame(currentActivity->name.c_str());
 #endif
       mappedInput.setMenuMode(currentActivity->usesMenuButtonOrientation());
+#if defined(CROSSINK_READER_SD_PROFILE)
+      const uint32_t navRenderStartMs = millis();
+      const Activity* navRenderedAct = currentActivity.get();
+#endif
       currentActivity->render(std::move(lock));
+#if defined(CROSSINK_READER_SD_PROFILE)
+      navProfRecordRender(navRenderedAct, navRenderStartMs, millis());
+#endif
 #if defined(CROSSINK_LANGUAGE_BENCHMARK)
       language_benchmark::endFrame();
 #endif
@@ -529,6 +696,9 @@ void ActivityManager::renderTaskLoop() {
 }
 
 void ActivityManager::loop() {
+#if defined(CROSSINK_READER_SD_PROFILE)
+  navProfFlushIfReady(currentActivity.get());
+#endif
   if (currentActivity && currentActivity->requiresExclusiveStorageLoop()) {
     currentActivity->loop();
     // USB Drive normally restarts the device rather than replacing itself. The
@@ -621,6 +791,13 @@ void ActivityManager::loop() {
       pendingAction = PendingAction::Replace;
     }
     if (pendingAction == PendingAction::Pop) {
+#if defined(CROSSINK_READER_SD_PROFILE)
+      const uint32_t navStartMs = millis();
+      char navFromName[32] = {};
+      if (currentActivity) {
+        navProfCopyStr(navFromName, sizeof(navFromName), currentActivity->name.c_str());
+      }
+#endif
       RenderLock lock;
 
       if (!currentActivity) {
@@ -639,9 +816,15 @@ void ActivityManager::loop() {
 
       // Destroy the current activity
       exitActivity(lock);
+#if defined(CROSSINK_READER_SD_PROFILE)
+      const uint32_t navExitMs = millis() - navStartMs;
+#endif
       pendingAction = PendingAction::None;
 
       if (stackActivities.empty()) {
+#if defined(CROSSINK_READER_SD_PROFILE)
+        navProfMarkPopToHome(navStartMs, navFromName, navExitMs);
+#endif
         lock.unlock();  // goHome may acquire its own lock
         goHome();
         continue;  // Will launch goHome immediately
@@ -649,6 +832,11 @@ void ActivityManager::loop() {
       } else {
         currentActivity = std::move(stackActivities.back());
         stackActivities.pop_back();
+#if defined(CROSSINK_READER_SD_PROFILE)
+        const uint32_t navEnterStartMs = millis();
+        navProfBegin(navStartMs, navFromName, currentActivity ? currentActivity->name.c_str() : "none", "Pop",
+                     navExitMs, currentActivity.get());
+#endif
         mappedInput.setMenuMode(currentActivity->usesMenuButtonOrientation());
         restoredActivityNeedsRender = true;
 
@@ -680,6 +868,10 @@ void ActivityManager::loop() {
           if (currentActivity->requiresFreshBackdrop()) restoreBackdropBehindCurrentOverlay();
           requestUpdate();
         }
+#if defined(CROSSINK_READER_SD_PROFILE)
+        const uint32_t navEnterEndMs = millis();
+        navProfMarkEnterDone(navEnterEndMs - navEnterStartMs, navEnterEndMs);
+#endif
 
         // Handler may request another pending action, we will handle it in the next loop iteration
         continue;
@@ -699,6 +891,17 @@ void ActivityManager::loop() {
         if (currentActivity) currentActivity->onBackdropRenderedForOverlay();
       }
       // Current activity has requested a new activity to be launched
+#if defined(CROSSINK_READER_SD_PROFILE)
+      uint32_t navStartMs = millis();
+      uint32_t navExitMs = 0;
+      char navFromName[32] = {};
+      const bool navWasPopToHome =
+          (pendingAction == PendingAction::Replace) && navProfConsumePopToHome(navStartMs, navFromName, sizeof(navFromName), navExitMs);
+      if (!navWasPopToHome && currentActivity) {
+        navProfCopyStr(navFromName, sizeof(navFromName), currentActivity->name.c_str());
+      }
+      const char* navActionStr = navWasPopToHome ? "PopHome" : (pendingAction == PendingAction::Replace ? "Replace" : "Push");
+#endif
       RenderLock lock;
 
       if (pendingAction == PendingAction::Replace) {
@@ -727,12 +930,26 @@ void ActivityManager::loop() {
         // Move current activity to stack
         stackActivities.push_back(std::move(currentActivity));
       }
+#if defined(CROSSINK_READER_SD_PROFILE)
+      if (!navWasPopToHome) {
+        navExitMs = millis() - navStartMs;
+      }
+#endif
       pendingAction = PendingAction::None;
       currentActivity = std::move(pendingActivity);
       enteringActivity = true;
 
+#if defined(CROSSINK_READER_SD_PROFILE)
+      navProfBegin(navStartMs, navFromName, currentActivity ? currentActivity->name.c_str() : "none", navActionStr,
+                   navExitMs, currentActivity.get());
+      const uint32_t navEnterStartMs = millis();
+#endif
       lock.unlock();  // onEnter may acquire its own lock or synchronously render a loading screen.
       enterCurrentActivity();
+#if defined(CROSSINK_READER_SD_PROFILE)
+      const uint32_t navEnterEndMs = millis();
+      navProfMarkEnterDone(navEnterEndMs - navEnterStartMs, navEnterEndMs);
+#endif
 
       if (pendingAction == PendingAction::None && pendingReaderMenuAction >= 0 &&
           currentActivity->isEpubReaderActivity()) {
@@ -952,12 +1169,29 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
   } else {
     // No current activity, safe to launch immediately
     TouchRegistry::getInstance().clear();
+#if defined(CROSSINK_READER_SD_PROFILE)
+    uint32_t navStartMs = millis();
+    uint32_t navExitMs = 0;
+    char navFromName[32] = {};
+    const bool navWasPopToHome = navProfConsumePopToHome(navStartMs, navFromName, sizeof(navFromName), navExitMs);
+    const char* navActionStr = navWasPopToHome ? "PopHome" : "Launch";
+#endif
     {
       RenderLock lock;
       currentActivity = std::move(newActivity);
       enteringActivity = true;
     }
+#if defined(CROSSINK_READER_SD_PROFILE)
+    navProfBegin(navStartMs, navFromName[0] ? navFromName : "none",
+                 currentActivity ? currentActivity->name.c_str() : "none", navActionStr, navExitMs,
+                 currentActivity.get());
+    const uint32_t navEnterStartMs = millis();
+#endif
     enterCurrentActivity();
+#if defined(CROSSINK_READER_SD_PROFILE)
+    const uint32_t navEnterEndMs = millis();
+    navProfMarkEnterDone(navEnterEndMs - navEnterStartMs, navEnterEndMs);
+#endif
   }
 }
 
@@ -1121,15 +1355,20 @@ void ActivityManager::goToSleep(bool fromTimeout) {
   }
   if (renderBeforeExit || !sleepActivity) {
     // Keep the outgoing render task from repainting over the sleep screen while
-    // onExit() flushes progress, stats and bookmarks to the card.
+    // flushing outgoing reader progress, stats, and bookmarks BEFORE any sleep-screen
+    // SD work or cover decoding runs.
     RenderLock lock;
     TouchRegistry::getInstance().clear();
-    if (sleepActivity) sleepActivity->onEnter();
+    if (sleepActivity) sleepActivity->capturePreExitOverlay();
+    resetTaskWatchdogIfSubscribed();
     exitActivity(lock);
     while (!stackActivities.empty()) {
       stackActivities.back()->onExit();
       stackActivities.pop_back();
     }
+    resetTaskWatchdogIfSubscribed();
+    if (sleepActivity) sleepActivity->onEnter();
+    resetTaskWatchdogIfSubscribed();
     pendingActivity.reset();
     pendingAction = PendingAction::None;
     currentActivity = std::move(sleepActivity);

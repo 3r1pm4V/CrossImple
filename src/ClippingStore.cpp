@@ -301,6 +301,10 @@ ClippingStore::AddResult ClippingStore::addClipping(const uint16_t spineIndex, c
   return AddResult::Added;
 }
 
+namespace {
+int8_t sHasAnyClippingsCache = -1;
+}  // namespace
+
 bool ClippingStore::removeClippingAt(const size_t index) {
   if (!loaded || index >= clippings.size()) return false;
   const bool needsDeletion = clippings[index].scoped;
@@ -318,6 +322,7 @@ bool ClippingStore::removeClippingAt(const size_t index) {
   Clipping clipping = std::move(clippings[index]);
   clippings.erase(clippings.begin() + index);
   dirty = true;
+  sHasAnyClippingsCache = -1;
   if (!saveToFile()) {
     clippings.insert(clippings.begin() + index, std::move(clipping));
     if (needsDeletion) deletedIds.pop_back();
@@ -911,8 +916,14 @@ bool ClippingStore::writeToFile(const Rewrite& rewrite) {
 }
 
 bool ClippingStore::hasAnyClippings() {
-  if (!Storage.exists(CLIPPINGS_DIR)) return false;
-  return !Storage.listFiles(CLIPPINGS_DIR, 1).empty();
+  if (sHasAnyClippingsCache >= 0) return sHasAnyClippingsCache != 0;
+  if (!Storage.exists(CLIPPINGS_DIR)) {
+    sHasAnyClippingsCache = 0;
+    return false;
+  }
+  const bool any = !Storage.listFiles(CLIPPINGS_DIR, 1).empty();
+  sHasAnyClippingsCache = any ? 1 : 0;
+  return any;
 }
 
 bool ClippingStore::getAllClippedBooks(std::vector<ClippedBookEntry>& out) {

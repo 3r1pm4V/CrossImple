@@ -45,6 +45,7 @@ class TxtReaderActivity final : public Activity {
   std::vector<size_t> pageOffsets;  // File offset for start of each page
   std::vector<std::string> currentPageLines;
   std::vector<ReaderUtils::PageBgLine> pageBgLinesBuffer;
+  std::unique_ptr<uint8_t[]> pageReadScratch;
   int linesPerPage = 0;
   int viewportWidth = 0;
   bool initialized = false;

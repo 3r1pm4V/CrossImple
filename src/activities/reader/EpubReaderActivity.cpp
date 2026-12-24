@@ -1,5 +1,8 @@
 #include "EpubReaderActivity.h"
 
+#include "activities/home/FileBrowserActivity.h"
+#include "activities/home/HomeActivity.h"
+
 #include <cinttypes>
 #if FREEINK_DEVICE_METALIO_EINK4
 #include "activities/settings/MetalioBtAudioActivity.h"
@@ -558,17 +561,19 @@ void extractPageBgInfo(const Page& page, const GfxRenderer& renderer, const int 
     } else if (el->getTag() == TAG_PageImage) {
       const auto& pImg = static_cast<const PageImage&>(*el);
       const int imgTop = orientedMarginTop + pImg.yPos;
-      const int imgBottom = imgTop + pImg.getImageBlock().getHeight();
+      const int imgBottom = imgTop + pImg.getImageBlock().getHeight() - 1;
       info.imageRanges.push_back({imgTop, imgBottom});
     }
   }
   std::sort(info.lines.begin(), info.lines.end(),
             [](const ReaderUtils::PageBgLine& a, const ReaderUtils::PageBgLine& b) { return a.topY < b.topY; });
-  auto it = std::unique(info.lines.begin(), info.lines.end(),
-                        [](const ReaderUtils::PageBgLine& a, const ReaderUtils::PageBgLine& b) {
-                          return std::abs(a.topY - b.topY) <= 3;
-                        });
-  info.lines.erase(it, info.lines.end());
+  size_t writeIdx = 0;
+  for (size_t i = 0; i < info.lines.size(); ++i) {
+    if (writeIdx == 0 || std::abs(info.lines[i].topY - info.lines[writeIdx - 1].topY) > 3) {
+      info.lines[writeIdx++] = info.lines[i];
+    }
+  }
+  info.lines.resize(writeIdx);
 }
 
 ReaderUtils::PageBgInfo extractPageBgInfo(const Page& page, const GfxRenderer& renderer, const int baseFontId,
@@ -2698,6 +2703,12 @@ void EpubReaderActivity::flushPageTimings() {
 #endif
 
 void EpubReaderActivity::onExit() {
+  if (pendingReadFolderMove) {
+    HomeActivity::invalidateSessionCache();
+  } else {
+    HomeActivity::invalidateBookCache(epub ? epub->getPath() : std::string{});
+  }
+  FileBrowserActivity::invalidateFinishedCache();
 #if defined(CROSSINK_READER_SD_PROFILE)
   flushPageTimings();
 #endif
@@ -2964,7 +2975,7 @@ void EpubReaderActivity::showBuildPopup() {
   if (!buildPopupPending || !renderer.hasFrameBuffer()) return;
   // drawPopup() already refreshes the panel with a FAST waveform.
   openingFeedback.showIndexing(renderer);
-  pagesUntilFullRefresh = 1;
+  pagesUntilFullRefresh = ReaderUtils::refreshCountdownAfterPopup(SETTINGS.getRefreshFrequency());
   buildPopupPending = false;
 }
 
@@ -3168,6 +3179,7 @@ void EpubReaderActivity::computeFrameCacheSignatures(const int targetSpine, cons
     }
   }
   mix(dSig, static_cast<uint32_t>(SETTINGS.pageBackground));
+  mix(dSig, static_cast<uint32_t>(SETTINGS.pageBackgroundOffset));
   dynamicSig = dSig;
 }
 
@@ -3249,14 +3261,15 @@ void EpubReaderActivity::preRenderNextPageToPsram(const int renderFontId) {
     renderer.clearScreen(ReaderUtils::readerBackgroundColor());
     if (SETTINGS.pageBackground != CrossPointSettings::PAGE_BG_NONE) {
       const int lineHeight = renderer.getLineHeight(renderFontId);
-      const int effectiveLineHeight = (lineHeight * SETTINGS.lineHeightPercent) / 100;
+      const int effectiveLineHeight = CrossPointSettings::scaledLineHeight(lineHeight, SETTINGS.lineHeightPercent);
       const int ascender = renderer.getFontAscenderSize(renderFontId);
       extractPageBgInfo(*nextPageObj, renderer, renderFontId, layout.marginTop, pageBgInfoBuffer);
       ReaderUtils::drawPageBackground(renderer, layout.marginLeft, layout.marginTop,
                                       renderer.getScreenWidth() - layout.marginLeft - layout.marginRight,
                                       contentBottom - layout.marginTop, effectiveLineHeight, ascender,
                                       SETTINGS.pageBackground, foregroundBlack, pageBgInfoBuffer.lines,
-                                      pageBgInfoBuffer.imageRanges);
+                                      pageBgInfoBuffer.imageRanges,
+                                      CrossPointSettings::pageBackgroundOffsetPx(SETTINGS.pageBackgroundOffset));
     }
     nextPageObj->render(renderer, renderFontId, layout.marginLeft, layout.marginTop, foregroundBlack,
                         SETTINGS.imageGrayscale);
@@ -3270,6 +3283,15 @@ void EpubReaderActivity::preRenderNextPageToPsram(const int renderFontId) {
   std::memcpy(fb, nextPageFrameCache.scratchBackup.get(), fbBytes);
 
   if (preRendered) {
+    uint16_t cachedWords = 0;
+    forEachVisiblePageWord(*nextPageObj, [&](const uint16_t, const PageTextLine&, const TextBlock&, const uint16_t) {
+      if (cachedWords < UINT16_MAX) ++cachedWords;
+      return true;
+    });
+    nextPageFrameCache.wordCount = cachedWords;
+    nextPageFrameCache.hasText = nextPageObj->hasText();
+    nextPageFrameCache.hasImages = nextPageObj->hasImages();
+    nextPageFrameCache.footnotes = std::move(nextPageObj->footnotes);
     nextPageFrameCache.spineIndex = currentSpineIndex;
     nextPageFrameCache.pageNumber = nextPage;
     nextPageFrameCache.pageCount = static_cast<uint16_t>(section->pageCount);
@@ -3280,6 +3302,51 @@ void EpubReaderActivity::preRenderNextPageToPsram(const int renderFontId) {
   } else {
     nextPageFrameCache.invalidate();
   }
+}
+
+bool EpubReaderActivity::tryBlitPrefetchedNextPageBeforeLoad(const int renderFontId) {
+  if (!nextPageFrameCache.valid || activeFootnotePreview || automaticPageTurnActive ||
+      nextPageFrameCache.hasImages || renderer.isStripTargetActive() || !renderer.hasFrameBuffer() || !section) {
+    return false;
+  }
+  if (showOpeningFeedback()) return false;
+#if CROSSINK_APP_CAP_TOUCH
+  if (mappedInput.hasTouchHardware() || !nextPageFrameCache.footnotes.empty()) return false;
+#endif
+  if (pendingBookmarkFeedback || pendingCompletedFeedback || pendingTiltPageTurnFeedback || pendingRenderModeToast ||
+      pendingSafeModeToast || pendingFontDamagedToast) {
+    return false;
+  }
+
+  const bool foregroundBlack = ReaderUtils::readerForegroundBlack();
+  const bool grayscaleAvailable = !renderer.isDisplayInverted();
+  const bool needsTextGrayscale =
+      grayscaleAvailable && SETTINGS.textAntiAliasing && foregroundBlack && nextPageFrameCache.hasText &&
+      !SETTINGS.fastPageTurn &&
+      !sdFontSystem.fontUsesMonochromeRaster(renderer, renderFontId, SETTINGS.sdFontFamilyName);
+  if (needsTextGrayscale) return false;
+
+  uint32_t layoutSig = 0;
+  uint32_t dynamicSig = 0;
+  computeFrameCacheSignatures(currentSpineIndex, section->currentPage, renderFontId, layoutSig, dynamicSig);
+  if (nextPageFrameCache.spineIndex != currentSpineIndex || nextPageFrameCache.pageNumber != section->currentPage ||
+      nextPageFrameCache.pageCount != section->pageCount || nextPageFrameCache.fontId != renderFontId ||
+      nextPageFrameCache.layoutSignature != layoutSig || nextPageFrameCache.dynamicSignature != dynamicSig) {
+    return false;
+  }
+
+  const size_t fbBytes = renderer.getFrameBufferSize();
+  uint8_t* const fb = renderer.getWriteTarget();
+  if (!fb || fbBytes != nextPageFrameCache.bufferBytes) return false;
+
+  queuedTurnRendering.clear();
+  openingFeedback.finish();
+  currentPageFootnotes = std::move(nextPageFrameCache.footnotes);
+  currentPageWordCount = nextPageFrameCache.wordCount;
+  std::memcpy(fb, nextPageFrameCache.buffer.get(), fbBytes);
+  nextPageFrameCache.invalidate();
+  ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
+  return true;
 }
 
 bool EpubReaderActivity::tryBlitPrefetchedNextPage(const Page& page, const int renderFontId,
@@ -3671,12 +3738,44 @@ void EpubReaderActivity::loop() {
       releaseGrayscaleStripScratch();
       if (backgroundSectionBuildHasHeap()) {
         const uint32_t loansBefore = renderer.frameBufferLoanCount();
-        // Keep two ready pages ahead before spending a tick on optional font work.
+#if defined(BOARD_HAS_PSRAM)
+        bool preLoanSaved = false;
+        const size_t fbBytes = renderer.getFrameBufferSize();
+        const uint8_t* fbBefore = renderer.getWriteTarget();
+        if (fbBefore && fbBytes > 0 && renderer.hasFrameBuffer() && !pageBufferStale.load(std::memory_order_relaxed) &&
+            psramHeapAvailable()) {
+          if (!preLoanFrameBackup || preLoanFrameBackupBytes != fbBytes) {
+            preLoanFrameBackup.reset(static_cast<uint8_t*>(heap_caps_malloc(fbBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+            preLoanFrameBackupBytes = preLoanFrameBackup ? fbBytes : 0;
+          }
+          if (preLoanFrameBackup) {
+            std::memcpy(preLoanFrameBackup.get(), fbBefore, fbBytes);
+            preLoanSaved = true;
+          }
+        }
+#endif
+        // Keep six ready pages ahead before spending a tick on optional font work.
         const bool prewarmed = section->activeBuildHasCaughtReadablePages() &&
-                               static_cast<int>(section->pageCount) > section->currentPage + 2 &&
+                               static_cast<int>(section->pageCount) > section->currentPage + 6 &&
                                section->prewarmSomeMore();
-        const bool built = prewarmed || section->buildSomeMore(BACKGROUND_BUILD_PAGES_PER_TICK);
+        const int bgPagesPerTick = BoardConfig::isX4Classic() ? 2 : BACKGROUND_BUILD_PAGES_PER_TICK;
+        const bool built = prewarmed || section->buildSomeMore(bgPagesPerTick);
+#if defined(BOARD_HAS_PSRAM)
+        if (preLoanSaved && renderer.frameBufferLoanCount() != loansBefore) {
+          uint8_t* fbAfter = renderer.getWriteTarget();
+          if (fbAfter) {
+            std::memcpy(fbAfter, preLoanFrameBackup.get(), fbBytes);
+            nextPageFrameCache.invalidate();
+            pageBufferStale.store(false, std::memory_order_relaxed);
+          } else {
+            invalidatePageBufferAfterBuild(loansBefore);
+          }
+        } else {
+          invalidatePageBufferAfterBuild(loansBefore);
+        }
+#else
         invalidatePageBufferAfterBuild(loansBefore);
+#endif
         if (!built) {
           LOG_ERR("ERS", "Background section build failed");
           if (section->lastBuildLayoutAbortedForLowMemory() && section->pageCount > 0) {
@@ -6652,10 +6751,11 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   };
 
   const auto showIndexingPopup = [this]() {
-    // drawPopup() already refreshes the panel with a FAST waveform. A second
-    // refresh of the identical frame cost ~0.55-0.7 s before every index build.
+    // drawPopup() already refreshes the panel with a FAST waveform. Let page 1
+    // render with FAST_REFRESH as well, then honor the user's refresh cadence
+    // (keep FAST when periodic refresh is Never, otherwise clean up on page 2).
     openingFeedback.showIndexing(renderer);
-    pagesUntilFullRefresh = 1;
+    pagesUntilFullRefresh = ReaderUtils::refreshCountdownAfterPopup(SETTINGS.getRefreshFrequency());
   };
 
   bool buildCancelledForBack = false;
@@ -6915,10 +7015,12 @@ void EpubReaderActivity::render(RenderLock&& lock) {
             }
             if (started) {
               bool buildFailed = false;
+              const int initialReadyTarget =
+                  (anchorJump || pendingRelayoutReposition || buildOptions.isPreview()) ? target : (target + 3);
               while (!section->isBuildComplete() &&
                      (anchorJump                  ? !anchorPageReady()
                       : pendingRelayoutReposition ? !isRelayoutCatchUpComplete()
-                                                  : static_cast<int>(section->pageCount) <= target)) {
+                                                  : static_cast<int>(section->pageCount) <= initialReadyTarget)) {
                 if (cancelBuildForBack()) {
                   break;
                 }
@@ -7316,8 +7418,26 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   if (!activeFootnotePreview) {
     refreshStableTextProgress();
     refreshBookPageEstimate();
-    refreshChapterGroupEstimate(viewportWidth, viewportHeight);
+    if (SETTINGS.statusBarChapterPageCount != 0) {
+      refreshChapterGroupEstimate(viewportWidth, viewportHeight);
+    }
   }
+
+#if defined(BOARD_HAS_PSRAM)
+  {
+    const int renderFontId = activeSectionFontId != 0 ? activeSectionFontId : SETTINGS.getReaderFontId();
+    if (section->pageCount > 0 && section->currentPage >= 0 && section->currentPage < section->pageCount &&
+        tryBlitPrefetchedNextPageBeforeLoad(renderFontId)) {
+      lastDisplayedPageHadImages = false;
+      pageBufferStale.store(false, std::memory_order_relaxed);
+      automaticPageTurnActive = false;
+      pageLoadRetryCount = 0;
+      preRenderNextPageToPsram(renderFontId);
+      showPendingSyncSaveError();
+      return;
+    }
+  }
+#endif
 
   showOpeningFeedback();
   renderer.clearScreen(ReaderUtils::readerBackgroundColor());
@@ -8105,14 +8225,15 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
   const auto composePageBuffer = [&]() {
     if (SETTINGS.pageBackground != CrossPointSettings::PAGE_BG_NONE) {
       const int lineHeight = renderer.getLineHeight(fontId);
-      const int effectiveLineHeight = (lineHeight * SETTINGS.lineHeightPercent) / 100;
+      const int effectiveLineHeight = CrossPointSettings::scaledLineHeight(lineHeight, SETTINGS.lineHeightPercent);
       const int ascender = renderer.getFontAscenderSize(fontId);
       extractPageBgInfo(*page, renderer, fontId, orientedMarginTop, pageBgInfoBuffer);
       ReaderUtils::drawPageBackground(renderer, orientedMarginLeft, orientedMarginTop,
                                       renderer.getScreenWidth() - orientedMarginLeft - orientedMarginRight,
                                       contentBottom - orientedMarginTop, effectiveLineHeight, ascender,
                                       SETTINGS.pageBackground, foregroundBlack, pageBgInfoBuffer.lines,
-                                      pageBgInfoBuffer.imageRanges);
+                                      pageBgInfoBuffer.imageRanges,
+                                      CrossPointSettings::pageBackgroundOffsetPx(SETTINGS.pageBackgroundOffset));
     }
     if (deferImageLoading) {
       page->renderWithImagePlaceholders(renderer, fontId, orientedMarginLeft, orientedMarginTop, foregroundBlack,
@@ -9317,7 +9438,7 @@ bool EpubReaderActivity::drawCurrentPageToBuffer(const std::string& filePath, Gf
   renderer.clearScreen(ReaderUtils::readerBackgroundColor());
   if (SETTINGS.pageBackground != CrossPointSettings::PAGE_BG_NONE) {
     const int lineHeight = renderer.getLineHeight(renderFontId);
-    const int effectiveLineHeight = (lineHeight * SETTINGS.lineHeightPercent) / 100;
+    const int effectiveLineHeight = CrossPointSettings::scaledLineHeight(lineHeight, SETTINGS.lineHeightPercent);
     const int ascender = renderer.getFontAscenderSize(renderFontId);
     ReaderUtils::PageBgInfo bgInfo;
     extractPageBgInfo(*page, renderer, renderFontId, layout.marginTop, bgInfo);
@@ -9325,7 +9446,8 @@ bool EpubReaderActivity::drawCurrentPageToBuffer(const std::string& filePath, Gf
                                     renderer.getScreenWidth() - layout.marginLeft - layout.marginRight,
                                     renderer.getScreenHeight() - layout.marginBottom - layout.marginTop,
                                     effectiveLineHeight, ascender, SETTINGS.pageBackground,
-                                    ReaderUtils::readerForegroundBlack(), bgInfo.lines, bgInfo.imageRanges);
+                                    ReaderUtils::readerForegroundBlack(), bgInfo.lines, bgInfo.imageRanges,
+                                    CrossPointSettings::pageBackgroundOffsetPx(SETTINGS.pageBackgroundOffset));
   }
   page->render(renderer, renderFontId, layout.marginLeft, layout.marginTop, ReaderUtils::readerForegroundBlack());
   drawPublisherPageMarkers(renderer, *page, layout.marginTop, renderer.getScreenHeight() - layout.marginBottom,

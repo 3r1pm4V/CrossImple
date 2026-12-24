@@ -25,12 +25,26 @@ class ReaderPreviewModel {
     clear();
     sourceXOffset = xOffset;
     sourceYOffset = yOffset;
+    sourceImageRangeCount = 0;
     sourceLineHeightPixels =
         static_cast<int16_t>(std::max(1, (renderer.getLineHeight(fontId) * lineHeightPercent + 50) / 100));
     bool previousElementWasLine = false;
     bool previousLineEndedWithInsertedHyphen = false;
     uint16_t previousLineLastWord = 0;
     for (const auto& element : page.elements) {
+      if (element && element->getTag() == TAG_PageImage) {
+        if constexpr (KeepSourceBlocks) {
+          if (sourceImageRangeCount < sourceImageRanges.size()) {
+            const auto& pImg = static_cast<const PageImage&>(*element);
+            const int imgTop = sourceYOffset + pImg.yPos;
+            const int imgBottom = imgTop + pImg.getImageBlock().getHeight() - 1;
+            sourceImageRanges[sourceImageRangeCount++] = {imgTop, imgBottom};
+          }
+        }
+        previousElementWasLine = false;
+        previousLineEndedWithInsertedHyphen = false;
+        continue;
+      }
       if (!element || element->getTag() != TAG_PageLine) {
         previousElementWasLine = false;
         previousLineEndedWithInsertedHyphen = false;
@@ -214,6 +228,37 @@ class ReaderPreviewModel {
   // TextBlock::render writes pixels through the renderer, so this must remain
   // a mutable reference despite cppcheck not seeing that dependency.
   // cppcheck-suppress constParameterReference
+  int16_t getFirstLineY() const { return firstLineY; }
+  int getSourceYOffset() const { return sourceYOffset; }
+
+  template <typename OutVec>
+  void collectSourceBgLines(const GfxRenderer& renderer, const int baseFontId, OutVec& outLines) const {
+    outLines.clear();
+    if constexpr (KeepSourceBlocks) {
+      if (outLines.capacity() < lineCount) outLines.reserve(lineCount);
+      for (size_t i = 0; i < lineCount; ++i) {
+        const auto& line = lines[i];
+        if (!line.sourceBlock) continue;
+        const int blockFont = line.sourceBlock->resolvedFontId(renderer, baseFontId);
+        const int ascender = line.sourceBlock->maxAscender(renderer, blockFont);
+        const int lineH = line.sourceBlock->maxLineHeight(renderer, blockFont);
+        const int topY = sourceYOffset + line.y;
+        outLines.push_back({topY, topY + ascender, topY + lineH, lineH});
+      }
+    }
+  }
+
+  template <typename OutVec>
+  void collectSourceImageRanges(OutVec& outRanges) const {
+    outRanges.clear();
+    if constexpr (KeepSourceBlocks) {
+      if (outRanges.capacity() < sourceImageRangeCount) outRanges.reserve(sourceImageRangeCount);
+      for (size_t i = 0; i < sourceImageRangeCount; ++i) {
+        outRanges.push_back(sourceImageRanges[i]);
+      }
+    }
+  }
+
   void renderSource(GfxRenderer& renderer, const int fontId, const bool foregroundBlack) const {
     if (!valid()) return;
     if constexpr (KeepSourceBlocks) {
@@ -262,6 +307,8 @@ class ReaderPreviewModel {
   uint16_t lineCount = 0;
   int sourceXOffset = 0;
   int sourceYOffset = 0;
+  std::array<std::pair<int, int>, 8> sourceImageRanges{};
+  size_t sourceImageRangeCount = 0;
   int16_t firstLineY = 0;
   int16_t sourceLineHeightPixels = 1;
   bool hasBaseline = false;

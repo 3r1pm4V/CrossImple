@@ -68,6 +68,13 @@ class LibraryActivity final : public Activity {
   bool showSelection = true;
   int topIndex = 0;
   int gridPageStart = 0;
+  int renderedTopIndex = -1;
+  int renderedSelection = -1;
+  int renderedGridPageStart = -1;
+  int renderedRowCount = -1;
+  int renderedSort = -1;
+  bool renderedDesc = false;
+  std::string renderedQuery;
   int loadedGridPageStart = -1;
   int nextGridCoverRow = -1;
   bool gridCoverAdded = false;
@@ -107,6 +114,9 @@ class LibraryActivity final : public Activity {
   static constexpr uint16_t FILTER_BLOCK_ROWS = 256;
   std::unique_ptr<uint8_t[]> filterBits;
   std::unique_ptr<uint16_t[]> filterRanks;
+  std::unique_ptr<uint8_t[]> completedKnownBits;
+  std::unique_ptr<uint8_t[]> completedBits;
+  uint16_t completedCacheCount = 0;
   library::SortOrder filterOrder = library::SortOrder::TitleAsc;
   uint16_t filterSourceCount = 0;
   uint16_t filteredCount = 0;

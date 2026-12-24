@@ -102,6 +102,7 @@ void LibraryActivity::onEnter() {
   inputOverflow = false;
   touchTracking = false;
   confirmLongPressCaptured = false;
+  renderedTopIndex = -1;
   PendingOverlayResume resume;
   const bool restoreSyncReturn = APP_STATE.pendingOverlayResume.origin == PendingOverlayOrigin::Library &&
                                  APP_STATE.consumePendingOverlayResume(resume);
@@ -470,15 +471,23 @@ void LibraryActivity::applyFilter() {
   const uint16_t sourceCount = index.bookCount();
   filterOrder = indexOrder();
   filterSourceCount = sourceCount;
-  filterBits = makeUniqueNoThrow<uint8_t[]>((sourceCount + 7u) / 8u);
+  const size_t bitBytes = (sourceCount + 7u) / 8u;
+  filterBits = makeUniqueNoThrow<uint8_t[]>(bitBytes);
   filterRanks = makeUniqueNoThrow<uint16_t[]>((sourceCount + FILTER_BLOCK_ROWS - 1u) / FILTER_BLOCK_ROWS);
-  if (!filterBits || !filterRanks) {
+  auto ordinalBits = makeUniqueNoThrow<uint8_t[]>(bitBytes);
+  if (!filterBits || !filterRanks || !ordinalBits) {
     LOG_ERR("LIB", "Cannot allocate Library search results");
     filterBits.reset();
     filterRanks.reset();
     filterFailed = true;
     return;
   }
+  if (completedCacheCount != sourceCount) {
+    completedKnownBits = makeUniqueNoThrow<uint8_t[]>(bitBytes);
+    completedBits = makeUniqueNoThrow<uint8_t[]>(bitBytes);
+    completedCacheCount = (completedKnownBits && completedBits) ? sourceCount : 0;
+  }
+  const bool useCompletedCache = completedCacheCount == sourceCount;
   const std::string needle = library::fold(query);
   const uint8_t visibleTypes = visibleLibraryFileTypes();
   std::unique_ptr<uint32_t[]> folderOffsets;
@@ -513,66 +522,101 @@ void LibraryActivity::applyFilter() {
     }
     return true;
   };
+  // Pass 1: sequential chunked scan over ordinals (avoids random record seeks).
+  static constexpr uint16_t CHUNK_RECORDS = 32;
+  auto chunk = makeUniqueNoThrow<library::ClixRecord[]>(CHUNK_RECORDS);
+  if (!chunk) {
+    LOG_ERR("LIB", "Cannot allocate Library scan chunk");
+    filterBits.reset();
+    filterRanks.reset();
+    filterFailed = true;
+    return;
+  }
+  for (uint16_t base = 0; base < sourceCount; base += CHUNK_RECORDS) {
+    const uint16_t batch = std::min<uint16_t>(CHUNK_RECORDS, sourceCount - base);
+    if (!index.readRecordsChunk(base, chunk.get(), batch)) {
+      LOG_ERR("LIB", "Cannot read Library record chunk");
+      filterFailed = true;
+      filteredCount = 0;
+      return;
+    }
+    for (uint16_t i = 0; i < batch; ++i) {
+      const uint16_t ordinal = base + i;
+      if ((ordinal & 31) == 31) delay(1);
+      const library::ClixRecord& record = chunk[i];
+      if (!index.readName(record, name)) {
+        LOG_ERR("LIB", "Cannot read Library search data");
+        filterFailed = true;
+        filteredCount = 0;
+        return;
+      }
+      if ((library::fileTypeFor(name) & visibleTypes) == 0) continue;
+      if (!needle.empty()) {
+        if (!index.readDisplayText(record, title, author)) {
+          LOG_ERR("LIB", "Cannot read Library search text");
+          filterFailed = true;
+          filteredCount = 0;
+          return;
+        }
+        combined.assign(title);
+        combined.push_back(' ');
+        combined.append(author);
+        library::foldInto(combined, folded);
+        if (!library::matchesQuery(folded, needle)) continue;
+      }
+      if (SETTINGS.libraryHideFinishedBooks) {
+        const size_t byteIdx = ordinal / 8;
+        const uint8_t bitMask = static_cast<uint8_t>(1u << (ordinal % 8));
+        bool isCompleted = false;
+        if (useCompletedCache && (completedKnownBits[byteIdx] & bitMask) != 0) {
+          isCompleted = (completedBits[byteIdx] & bitMask) != 0;
+        } else {
+          const uint8_t type = library::fileTypeFor(name);
+          cachePath.clear();
+          if (type == library::FileEpub) {
+            uint64_t pathHash = 0;
+            if (!index.readPathHash(record, pathHash)) {
+              LOG_ERR("LIB", "Cannot read Library book hash");
+              filterFailed = true;
+              filteredCount = 0;
+              return;
+            }
+            cachePath = "/.crosspoint/epub_" + std::to_string(pathHash);
+            if (!Storage.exists(cachePath.c_str())) {
+              if (!readIndexedPath(record)) {
+                filterFailed = true;
+                filteredCount = 0;
+                return;
+              }
+              cachePath = "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(path));
+            }
+          } else if (type == library::FileXtc) {
+            if (!readIndexedPath(record)) {
+              filterFailed = true;
+              filteredCount = 0;
+              return;
+            }
+            cachePath = Xtc(path, "/.crosspoint").getCachePath();
+          }
+          isCompleted = !cachePath.empty() && BookReadingStats::load(cachePath).isCompleted;
+          if (useCompletedCache) {
+            completedKnownBits[byteIdx] |= bitMask;
+            if (isCompleted) completedBits[byteIdx] |= bitMask;
+          }
+        }
+        if (isCompleted) continue;
+      }
+      ordinalBits[ordinal / 8] |= static_cast<uint8_t>(1u << (ordinal % 8));
+    }
+  }
+  // Pass 2: map matched ordinals into display row order (sequential in sort table).
   for (uint16_t row = 0; row < sourceCount; ++row) {
-    if ((row & 31) == 31) delay(1);
     if (row % FILTER_BLOCK_ROWS == 0) filterRanks[row / FILTER_BLOCK_ROWS] = filteredCount;
     const uint16_t ordinal = index.ordinalForRow(filterOrder, row);
-    library::ClixRecord record{};
-    if (ordinal == UINT16_MAX || !index.readRecord(ordinal, record) || !index.readName(record, name)) {
-      LOG_ERR("LIB", "Cannot read Library search data");
-      filterFailed = true;
-      filteredCount = 0;
-      break;
+    if (ordinal < sourceCount && (ordinalBits[ordinal / 8] & static_cast<uint8_t>(1u << (ordinal % 8))) != 0) {
+      filterBits[row / 8] |= static_cast<uint8_t>(1u << (row % 8));
+      filteredCount++;
     }
-    if ((library::fileTypeFor(name) & visibleTypes) == 0) continue;
-    if (!needle.empty() && !index.readDisplayText(record, title, author)) {
-      LOG_ERR("LIB", "Cannot read Library search text");
-      filterFailed = true;
-      filteredCount = 0;
-      break;
-    }
-    if (!needle.empty()) {
-      combined.assign(title);
-      combined.push_back(' ');
-      combined.append(author);
-      library::foldInto(combined, folded);
-    }
-    // Only matching books need their completion state read from the SD card.
-    if (!needle.empty() && !library::matchesQuery(folded, needle)) continue;
-    if (SETTINGS.libraryHideFinishedBooks) {
-      const uint8_t type = library::fileTypeFor(name);
-      cachePath.clear();
-      if (type == library::FileEpub) {
-        uint64_t pathHash = 0;
-        if (!index.readPathHash(record, pathHash)) {
-          LOG_ERR("LIB", "Cannot read Library book hash");
-          filterFailed = true;
-          filteredCount = 0;
-          break;
-        }
-        cachePath = "/.crosspoint/epub_" + std::to_string(pathHash);
-        if (!Storage.exists(cachePath.c_str())) {
-          // Older EPUB caches used std::hash. Reading their stats here avoids
-          // requiring the user to open each finished book to migrate its cache.
-          if (!readIndexedPath(record)) {
-            filterFailed = true;
-            filteredCount = 0;
-            break;
-          }
-          cachePath = "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(path));
-        }
-      } else if (type == library::FileXtc) {
-        if (!readIndexedPath(record)) {
-          filterFailed = true;
-          filteredCount = 0;
-          break;
-        }
-        cachePath = Xtc(path, "/.crosspoint").getCachePath();
-      }
-      if (!cachePath.empty() && BookReadingStats::load(cachePath).isCompleted) continue;
-    }
-    filterBits[row / 8] |= static_cast<uint8_t>(1u << (row % 8));
-    filteredCount++;
   }
 }
 
@@ -1525,10 +1569,11 @@ bool LibraryActivity::loadGridCover(const int row) {
 void LibraryActivity::render(RenderLock&&) {
   uiReady = false;
   if (initialScanPending) {
+    renderedTopIndex = -1;
     drawScanScreen(tr(STR_LIBRARY_SCANNING));
     return;
   }
-  for (int pass = 0; pass < 8; ++pass) {
+  for (int pass = 0; pass < 2; ++pass) {
     renderer.clearScreen();
     const auto header = TouchHeaderBackButton::headerRect(renderer, mappedInput);
     if (mappedInput.hasTouchHardware())
@@ -1541,7 +1586,10 @@ void LibraryActivity::render(RenderLock&&) {
     if (!listNav.consumeRebuildNeeded()) break;
   }
   uiReady = true;
-  if (actionPopup.processRender(renderer, mappedInput)) return;
+  if (actionPopup.processRender(renderer, mappedInput)) {
+    renderedTopIndex = -1;
+    return;
+  }
   const char* confirmLabel = !mappedInput.hasTouchHardware() && rowCount() == 0 ? ""
                              : selection < CONTROL_COUNT                        ? tr(STR_SELECT)
                                                                                 : tr(STR_OPEN);
@@ -1562,9 +1610,30 @@ void LibraryActivity::render(RenderLock&&) {
                             footer);
   // drawPopup() refreshes the panel itself; avoid repeating the same frame.
   if (pendingCacheDeletedFeedback) {
+    renderedTopIndex = -1;
     GUI.drawPopup(renderer, tr(STR_BOOK_CACHE_DELETED));
   } else {
-    renderer.displayBuffer();
+    const int curRowCount = rowCount();
+    const int curSort = static_cast<int>(sort);
+    const bool listWindowOnly =
+        renderedTopIndex == topIndex && renderedGridPageStart == gridPageStart && renderedRowCount == curRowCount &&
+        renderedSort == curSort && renderedDesc == descending && renderedQuery == query &&
+        renderedSelection >= CONTROL_COUNT && selection >= CONTROL_COUNT;
+    if (listWindowOnly) {
+      const auto header = TouchHeaderBackButton::headerRect(renderer, mappedInput);
+      const int listTop = header.y + header.height;
+      const int listH = renderer.getScreenHeight() - bounds[2] - buttonHintsHeight - FOOTER_HEIGHT - listTop;
+      renderer.displayWindow(0, listTop, renderer.getScreenWidth(), listH);
+    } else {
+      renderer.displayBuffer();
+    }
+    renderedTopIndex = topIndex;
+    renderedSelection = selection;
+    renderedGridPageStart = gridPageStart;
+    renderedRowCount = curRowCount;
+    renderedSort = curSort;
+    renderedDesc = descending;
+    renderedQuery = query;
   }
 }
 

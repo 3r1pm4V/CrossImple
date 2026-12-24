@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 
@@ -61,6 +62,7 @@ enum class ReaderDrawerPane : uint8_t {
   EnumOptions,
   TtfRendering,
   CharacterSpacing,
+  PageBackgroundOffset,
 #if FREEINK_DEVICE_METALIO_EINK4
   Mp3Player,
 #endif
@@ -106,6 +108,7 @@ enum class ReaderDrawerCatalogItem : uint8_t {
   Orientation,
   Alignment,
   PageBackground,
+  PageBackgroundOffset,
   Hyphenation,
   PublisherPages,
   ExtraSpacing,
@@ -179,7 +182,10 @@ struct ReaderDrawerTabCatalog {
   std::array<ReaderDrawerCatalogItem, 13> items{};
   uint8_t count = 0;
 
-  constexpr void add(const ReaderDrawerCatalogItem item) { items[count++] = item; }
+  constexpr void add(const ReaderDrawerCatalogItem item) {
+    assert(count < items.size());
+    items[count++] = item;
+  }
 };
 
 using ReaderDrawerCatalog = std::array<ReaderDrawerTabCatalog, READER_DRAWER_TAB_COUNT>;
@@ -201,6 +207,7 @@ constexpr ReaderDrawerCatalog makeReaderDrawerCatalog(const ReaderDrawerAvailabi
   layout.add(ReaderDrawerCatalogItem::Orientation);
   layout.add(ReaderDrawerCatalogItem::Alignment);
   layout.add(ReaderDrawerCatalogItem::PageBackground);
+  layout.add(ReaderDrawerCatalogItem::PageBackgroundOffset);
   layout.add(ReaderDrawerCatalogItem::Images);
   layout.add(ReaderDrawerCatalogItem::Hyphenation);
   layout.add(ReaderDrawerCatalogItem::PublisherPages);
@@ -251,8 +258,9 @@ constexpr ReaderDrawerCatalog makeReaderDrawerCatalog(const ReaderDrawerAvailabi
 }
 
 constexpr bool readerDrawerStepChangesSettings(const ReaderDrawerPane pane) {
-  return pane == ReaderDrawerPane::CharacterSpacing || pane == ReaderDrawerPane::Spacing ||
-         pane == ReaderDrawerPane::Margins || pane == ReaderDrawerPane::AutoPageTurn;
+  return pane == ReaderDrawerPane::CharacterSpacing || pane == ReaderDrawerPane::PageBackgroundOffset ||
+         pane == ReaderDrawerPane::Spacing || pane == ReaderDrawerPane::Margins ||
+         pane == ReaderDrawerPane::AutoPageTurn;
 }
 
 // Only settings with an existing live text preview reserve sample space.
@@ -260,14 +268,15 @@ constexpr bool readerDrawerShowsSamplePreview(const ReaderDrawerPane pane, const
                                               const ReaderDrawerCatalogItem option) {
   return (pane == ReaderDrawerPane::Root && tab == ReaderDrawerTab::Font) || pane == ReaderDrawerPane::ReaderFont ||
          pane == ReaderDrawerPane::FontFamily || pane == ReaderDrawerPane::CharacterSpacing ||
-         pane == ReaderDrawerPane::Spacing || pane == ReaderDrawerPane::Margins ||
+         pane == ReaderDrawerPane::PageBackgroundOffset || pane == ReaderDrawerPane::Spacing ||
+         pane == ReaderDrawerPane::Margins ||
          (pane == ReaderDrawerPane::EnumOptions &&
           (option == ReaderDrawerCatalogItem::FontSize || option == ReaderDrawerCatalogItem::Alignment));
 }
 
 constexpr bool readerDrawerSliderPreviewsText(const ReaderDrawerPane pane) {
-  return pane == ReaderDrawerPane::CharacterSpacing || pane == ReaderDrawerPane::Spacing ||
-         pane == ReaderDrawerPane::Margins;
+  return pane == ReaderDrawerPane::CharacterSpacing || pane == ReaderDrawerPane::PageBackgroundOffset ||
+         pane == ReaderDrawerPane::Spacing || pane == ReaderDrawerPane::Margins;
 }
 
 // A landscape body is too short to stack a readable sample above the controls,
@@ -346,6 +355,7 @@ struct ReaderSettingsDraft {
   uint8_t orientation = 0;
   uint8_t paragraphAlignment = 0;
   uint8_t pageBackground = 0;
+  uint8_t pageBackgroundOffset = 5;  // Matches CrossPointSettings::DEFAULT_PAGE_BACKGROUND_OFFSET.
   uint8_t textAntiAliasing = 0;
   uint8_t focusReadingEnabled = 0;
   uint8_t guideReadingEnabled = 0;

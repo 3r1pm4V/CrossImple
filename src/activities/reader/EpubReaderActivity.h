@@ -243,18 +243,29 @@ class EpubReaderActivity final : public Activity {
     int pageNumber = -1;
     uint16_t pageCount = 0;
     int fontId = 0;
+    uint16_t wordCount = 0;
+    bool hasText = false;
+    bool hasImages = false;
+    std::vector<FootnoteEntry> footnotes;
     bool valid = false;
 
-    void invalidate() { valid = false; }
+    void invalidate() {
+      valid = false;
+      footnotes.clear();
+    }
     void release() {
       valid = false;
+      footnotes.clear();
       buffer.reset();
       scratchBackup.reset();
       bufferBytes = 0;
     }
   } nextPageFrameCache;
+  HeapByteBuffer preLoanFrameBackup;
+  size_t preLoanFrameBackupBytes = 0;
   void computeFrameCacheSignatures(int targetSpine, int targetPage, int renderFontId, uint32_t& layoutSig,
                                    uint32_t& dynamicSig) const;
+  bool tryBlitPrefetchedNextPageBeforeLoad(int renderFontId);
   bool tryBlitPrefetchedNextPage(const Page& page, int renderFontId, int orientedMarginTop, int orientedMarginLeft);
   void preRenderNextPageToPsram(int renderFontId);
 #endif
@@ -490,7 +501,7 @@ class EpubReaderActivity final : public Activity {
   static constexpr int X4_CLASSIC_BUILD_WINDOW_AHEAD = 12;
   // Reopening a partial does not immediately restart its whole-chapter extension build.
   // Start it only when the reader is close enough to need pages past the watermark.
-  static constexpr int PARTIAL_REBUILD_START_MARGIN = 15;
+  static constexpr int PARTIAL_REBUILD_START_MARGIN = 20;
   // Show the indexing popup when an initial build must lay out more than this many pages up front
   // (a deep resume/jump into a not-yet-built section), so it isn't a silent wait. Kept independent
   // of the small look-ahead window so ordinary landings stay popup-free.

@@ -66,8 +66,10 @@ class FontCacheManager {
   static constexpr uint8_t SCAN_GROUP_COUNT = MAX_SCAN_FONTS * 4;
 
   uint8_t resolveScanStyle(int fontId, EpdFontFamily::Style style) const;
+  static constexpr uint16_t SCAN_HASH_SIZE = 1024;
   int scanFontIds_[MAX_SCAN_FONTS] = {};
   uint32_t scanCodepoints_[MAX_SCAN_CODEPOINTS + 1] = {};
+  uint16_t scanHashTable_[SCAN_HASH_SIZE] = {};
   uint16_t scanGroupCounts_[SCAN_GROUP_COUNT] = {};
   uint16_t scanCodepointCount_ = 0;
   uint8_t scanFontCount_ = 0;

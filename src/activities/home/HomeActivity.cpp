@@ -492,6 +492,14 @@ bool exactHomeCoverDimensions(int& outW, int& outH) {
       outW = EditorialMetrics::homeCoverImageWidth;
       outH = EditorialMetrics::homeCoverImageHeight;
       return true;
+    case CrossPointSettings::UI_THEME::AFTERNOON_SUN:
+      outW = 196;
+      outH = 300;
+      return true;
+    case CrossPointSettings::UI_THEME::LIBRARY_CARD:
+      outW = 156;
+      outH = 224;
+      return true;
     default:
       return false;
   }
@@ -648,6 +656,69 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
   recentsLoading = false;
 }
 
+namespace {
+struct HomeSessionCache {
+  uint32_t generation = 0;
+  bool valid = false;
+  size_t recentStoreCount = 0;
+  std::vector<RecentBook> recentStoreSnapshot;
+  std::vector<RecentBook> recentBooks;
+  static constexpr size_t kSessionCachedBooks = 3;
+  std::array<BookReadingStats, kSessionCachedBooks> cachedBookStats{};
+  std::array<float, kSessionCachedBooks> cachedBookProgress{};
+  std::array<std::string, kSessionCachedBooks> cachedBookChapterTitle{};
+  std::array<uint32_t, kSessionCachedBooks> cachedBookPage{};
+  std::array<uint32_t, kSessionCachedBooks> cachedBookTotalPages{};
+  std::array<bool, kSessionCachedBooks> cachedBookStatsValid{};
+  std::array<bool, kSessionCachedBooks> cachedBookChapterValid{};
+  std::array<bool, kSessionCachedBooks> cachedBookPageValid{};
+  GlobalReadingStats globalStats;
+  bool showAllDevicesStats = false;
+  GlobalReadingStats allDevicesGlobalStats;
+  bool globalStatsValid = false;
+  uint8_t* coverBuffer = nullptr;
+  size_t coverBufferSize = 0;
+  int coverRectX = 0;
+  int coverRectY = 0;
+  int coverRectW = 0;
+  int coverRectH = 0;
+  bool coverInverted = false;
+  uint8_t coverTheme = 0;
+  uint8_t coverWallpaperMode = 0;
+  uint8_t coverUiScale = 0;
+  uint8_t coverOrientation = 0;
+  int coverScreenW = 0;
+  int coverScreenH = 0;
+  std::string coverBookPath;
+  std::string coverBookCoverPath;
+  bool coverValid = false;
+};
+
+HomeSessionCache sHomeSessionCache;
+uint32_t sHomeSessionGeneration = 1;
+}  // namespace
+
+void HomeActivity::invalidateSessionCache() {
+  ++sHomeSessionGeneration;
+  sHomeSessionCache.valid = false;
+  sHomeSessionCache.globalStatsValid = false;
+  sHomeSessionCache.coverValid = false;
+}
+
+void HomeActivity::invalidateBookCache(const std::string& bookPath) {
+  if (!sHomeSessionCache.valid) return;
+  sHomeSessionCache.globalStatsValid = false;
+  if (bookPath.empty()) return;
+  for (size_t i = 0; i < sHomeSessionCache.recentBooks.size() && i < HomeSessionCache::kSessionCachedBooks; ++i) {
+    if (sHomeSessionCache.recentBooks[i].path == bookPath) {
+      sHomeSessionCache.cachedBookStatsValid[i] = false;
+      sHomeSessionCache.cachedBookChapterValid[i] = false;
+      sHomeSessionCache.cachedBookPageValid[i] = false;
+      break;
+    }
+  }
+}
+
 void HomeActivity::onEnter() {
   home_launcher::invalidateStatsCache();
   Activity::onEnter();
@@ -673,28 +744,45 @@ void HomeActivity::onEnter() {
       std::min(kMaxCachedBooks, std::max(metrics.homeRecentBooksCount, HOME_BOOK_SWAP_RECENT_COUNT));
   RECENT_BOOKS.ensureLoaded();
   const auto& storedRecentBooks = RECENT_BOOKS.getBooks();
-  const std::string recentStoreTopPath = storedRecentBooks.empty() ? std::string{} : storedRecentBooks.front().path;
-  const std::string recentStoreTopTitle = storedRecentBooks.empty() ? std::string{} : storedRecentBooks.front().title;
-  const std::string recentStoreTopAuthor = storedRecentBooks.empty() ? std::string{} : storedRecentBooks.front().author;
-  const std::string recentStoreTopCoverPath =
-      storedRecentBooks.empty() ? std::string{} : storedRecentBooks.front().coverBmpPath;
-  const uint8_t recentStoreTopCoverState = storedRecentBooks.empty()
-                                               ? 0
-                                               : static_cast<uint8_t>(storedRecentBooks.front().coverState);
-  const bool recentCacheMatches = recentsLoaded && cachedRecentStoreTopPath == recentStoreTopPath &&
-                                  cachedRecentStoreTopTitle == recentStoreTopTitle &&
-                                  cachedRecentStoreTopAuthor == recentStoreTopAuthor &&
-                                  cachedRecentStoreTopCoverPath == recentStoreTopCoverPath &&
-                                  cachedRecentStoreTopCoverState == recentStoreTopCoverState &&
-                                  cachedRecentStoreCount == storedRecentBooks.size();
-  if (!recentCacheMatches) {
+  const size_t snapCount = std::min(storedRecentBooks.size(), static_cast<size_t>(recentBooksToLoad));
+  bool recentCacheMatches =
+      sHomeSessionCache.valid && sHomeSessionCache.generation == sHomeSessionGeneration &&
+      sHomeSessionCache.recentStoreCount == storedRecentBooks.size() &&
+      sHomeSessionCache.recentStoreSnapshot.size() == snapCount;
+  if (recentCacheMatches) {
+    for (size_t i = 0; i < snapCount; ++i) {
+      const auto& cachedEntry = sHomeSessionCache.recentStoreSnapshot[i];
+      const auto& liveEntry = storedRecentBooks[i];
+      if (cachedEntry.path != liveEntry.path || cachedEntry.title != liveEntry.title ||
+          cachedEntry.author != liveEntry.author || cachedEntry.coverBmpPath != liveEntry.coverBmpPath ||
+          cachedEntry.coverState != liveEntry.coverState) {
+        recentCacheMatches = false;
+        break;
+      }
+    }
+  }
+  if (recentCacheMatches) {
+    recentBooks = sHomeSessionCache.recentBooks;
+    recentsLoaded = true;
+    cachedBookStats = sHomeSessionCache.cachedBookStats;
+    cachedBookProgress = sHomeSessionCache.cachedBookProgress;
+    cachedBookChapterTitle = sHomeSessionCache.cachedBookChapterTitle;
+    cachedBookPage = sHomeSessionCache.cachedBookPage;
+    cachedBookTotalPages = sHomeSessionCache.cachedBookTotalPages;
+    cachedBookStatsValid = sHomeSessionCache.cachedBookStatsValid;
+    cachedBookChapterValid = sHomeSessionCache.cachedBookChapterValid;
+    cachedBookPageValid = sHomeSessionCache.cachedBookPageValid;
+  } else {
     loadRecentBooks(recentBooksToLoad);
-    cachedRecentStoreTopPath = recentStoreTopPath;
-    cachedRecentStoreTopTitle = recentStoreTopTitle;
-    cachedRecentStoreTopAuthor = recentStoreTopAuthor;
-    cachedRecentStoreTopCoverPath = recentStoreTopCoverPath;
-    cachedRecentStoreTopCoverState = recentStoreTopCoverState;
-    cachedRecentStoreCount = storedRecentBooks.size();
+    sHomeSessionCache.generation = sHomeSessionGeneration;
+    sHomeSessionCache.valid = true;
+    sHomeSessionCache.recentStoreCount = storedRecentBooks.size();
+    sHomeSessionCache.recentStoreSnapshot.assign(storedRecentBooks.begin(), storedRecentBooks.begin() + snapCount);
+    sHomeSessionCache.recentBooks = recentBooks;
+    sHomeSessionCache.cachedBookStatsValid.fill(false);
+    sHomeSessionCache.cachedBookChapterValid.fill(false);
+    sHomeSessionCache.cachedBookPageValid.fill(false);
+    sHomeSessionCache.globalStatsValid = false;
   }
   const auto selectInitialBook = [this, &metrics](const std::string& path) {
     if (path.empty()) {
@@ -721,11 +809,32 @@ void HomeActivity::onEnter() {
 
   const bool needsGlobalStats = isDashboardTheme();
   if (needsGlobalStats) {
-    globalStats = GlobalReadingStats::load();
-    showAllDevicesStats = GlobalReadingStats::hasSyncedStats();
-    allDevicesGlobalStats = showAllDevicesStats ? GlobalReadingStats::loadAggregated(globalStats) : globalStats;
+    if (sHomeSessionCache.valid && sHomeSessionCache.generation == sHomeSessionGeneration &&
+        sHomeSessionCache.globalStatsValid) {
+      globalStats = sHomeSessionCache.globalStats;
+      showAllDevicesStats = sHomeSessionCache.showAllDevicesStats;
+      allDevicesGlobalStats = sHomeSessionCache.allDevicesGlobalStats;
+    } else {
+      globalStats = GlobalReadingStats::load();
+      showAllDevicesStats = GlobalReadingStats::hasSyncedStats();
+      allDevicesGlobalStats = showAllDevicesStats ? GlobalReadingStats::loadAggregated(globalStats) : globalStats;
+      sHomeSessionCache.globalStats = globalStats;
+      sHomeSessionCache.showAllDevicesStats = showAllDevicesStats;
+      sHomeSessionCache.allDevicesGlobalStats = allDevicesGlobalStats;
+      sHomeSessionCache.globalStatsValid = true;
+    }
   }
   updateHighlightedBookContext(false);
+  if (sHomeSessionCache.valid && sHomeSessionCache.generation == sHomeSessionGeneration) {
+    sHomeSessionCache.cachedBookStats = cachedBookStats;
+    sHomeSessionCache.cachedBookProgress = cachedBookProgress;
+    sHomeSessionCache.cachedBookChapterTitle = cachedBookChapterTitle;
+    sHomeSessionCache.cachedBookPage = cachedBookPage;
+    sHomeSessionCache.cachedBookTotalPages = cachedBookTotalPages;
+    sHomeSessionCache.cachedBookStatsValid = cachedBookStatsValid;
+    sHomeSessionCache.cachedBookChapterValid = cachedBookChapterValid;
+    sHomeSessionCache.cachedBookPageValid = cachedBookPageValid;
+  }
 
   if (initialMenuItem != HomeMenuItem::NONE) {
     const bool includeContinueReading = metrics.homeContinueReadingInMenu && !recentBooks.empty();
@@ -763,7 +872,7 @@ void HomeActivity::showNextRecentBookOnHome() {
 
   std::rotate(recentBooks.begin(), recentBooks.begin() + 1, recentBooks.end());
   selectorIndex = 0;
-  bookStatsCached = false;
+  invalidateBookStatsCache();
   updateHighlightedBookContext();
   invalidateCoverCache();
   requestUpdate();
@@ -845,7 +954,7 @@ void HomeActivity::onFrontlightPanelClosed() {
   globalStats = GlobalReadingStats::load();
   showAllDevicesStats = GlobalReadingStats::hasSyncedStats();
   allDevicesGlobalStats = showAllDevicesStats ? GlobalReadingStats::loadAggregated(globalStats) : globalStats;
-  bookStatsCached = false;
+  invalidateBookStatsCache();
   updateHighlightedBookContext();
   requestUpdate();
 }
@@ -858,28 +967,47 @@ void HomeActivity::updateHighlightedBookContext(const bool allowChapterTitleRead
   uint32_t currentBookTotalPages = 0;
 
   const int idx = getHighlightedBookIndex();
-  const bool useCachedStats = idx >= 0 && bookStatsCached && idx < kMaxCachedBooks;
+  const bool canCache = idx >= 0 && idx < kMaxCachedBooks;
   if (idx >= 0) {
     const RecentBook& book = recentBooks[idx];
     filenameFontSystem.ensureLoadedIfHasCjk(renderer, book.title.c_str());
     filenameFontSystem.ensureLoadedIfHasCjk(renderer, book.author.c_str());
     const bool isEpub = FsHelpers::hasEpubExtension(book.path);
     const bool loadChapterTitle = isDashboardTheme() || isEditorialTheme();
-    if (useCachedStats) {
+    if (canCache) {
+      if (!cachedBookStatsValid[idx]) {
+        cachedBookStats[idx] =
+            SETTINGS.shouldTrackReadingStats() ? loadRecentBookStats(book) : BookReadingStats{};
+        cachedBookProgress[idx] = loadRecentBookProgress(book);
+        cachedBookStatsValid[idx] = true;
+      }
       currentBookStats = visibleRecentBookStats(book, cachedBookStats[idx]);
       currentBookProgressPercent = cachedBookProgress[idx];
       if (allowChapterTitleRead && loadChapterTitle && isEpub) {
-        currentBookChapterTitle = loadEpubHighlightedChapterTitle(book);
+        if (!cachedBookChapterValid[idx]) {
+          cachedBookChapterTitle[idx] = loadEpubHighlightedChapterTitle(book);
+          cachedBookChapterValid[idx] = true;
+        }
+        currentBookChapterTitle = cachedBookChapterTitle[idx];
+      }
+      if (isEditorialTheme()) {
+        if (!cachedBookPageValid[idx]) {
+          loadRecentBookPageProgress(book, currentBookProgressPercent, cachedBookPage[idx],
+                                     cachedBookTotalPages[idx]);
+          cachedBookPageValid[idx] = true;
+        }
+        currentBookPage = cachedBookPage[idx];
+        currentBookTotalPages = cachedBookTotalPages[idx];
       }
     } else {
-      currentBookStats = loadRecentBookStats(book);
+      currentBookStats = SETTINGS.shouldTrackReadingStats() ? loadRecentBookStats(book) : BookReadingStats{};
       currentBookProgressPercent = loadRecentBookProgress(book);
       if (isEpub && allowChapterTitleRead && loadChapterTitle) {
         currentBookChapterTitle = loadEpubHighlightedChapterTitle(book);
       }
-    }
-    if (isEditorialTheme()) {
-      loadRecentBookPageProgress(book, currentBookProgressPercent, currentBookPage, currentBookTotalPages);
+      if (isEditorialTheme()) {
+        loadRecentBookPageProgress(book, currentBookProgressPercent, currentBookPage, currentBookTotalPages);
+      }
     }
   }
   EditorialTheme::setPageProgress(currentBookPage, currentBookTotalPages);
@@ -925,12 +1053,72 @@ bool HomeActivity::storeCoverBuffer() {
     return false;
   }
   coverBufferInverted = SETTINGS.screenInverted != 0;
+  if (psramHeapAvailable()) {
+    if (sHomeSessionCache.coverBufferSize < coverBufferSize) {
+      free(sHomeSessionCache.coverBuffer);
+      sHomeSessionCache.coverBuffer =
+          static_cast<uint8_t*>(heap_caps_malloc(coverBufferSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+      sHomeSessionCache.coverBufferSize = sHomeSessionCache.coverBuffer ? coverBufferSize : 0;
+    }
+    if (sHomeSessionCache.coverBuffer && sHomeSessionCache.coverBufferSize >= coverBufferSize) {
+      memcpy(sHomeSessionCache.coverBuffer, coverBuffer, coverBufferSize);
+      sHomeSessionCache.coverRectX = coverRectX;
+      sHomeSessionCache.coverRectY = coverRectY;
+      sHomeSessionCache.coverRectW = coverRectW;
+      sHomeSessionCache.coverRectH = coverRectH;
+      sHomeSessionCache.coverInverted = coverBufferInverted;
+      sHomeSessionCache.coverTheme = SETTINGS.uiTheme;
+      sHomeSessionCache.coverWallpaperMode = SETTINGS.desktopWallpaperMode;
+      sHomeSessionCache.coverUiScale = SETTINGS.uiScale;
+      sHomeSessionCache.coverOrientation = static_cast<uint8_t>(renderer.getOrientation());
+      sHomeSessionCache.coverScreenW = renderer.getScreenWidth();
+      sHomeSessionCache.coverScreenH = renderer.getScreenHeight();
+      if (!recentBooks.empty() && selectorIndex >= 0 && selectorIndex < static_cast<int>(recentBooks.size())) {
+        sHomeSessionCache.coverBookPath = recentBooks[selectorIndex].path;
+        sHomeSessionCache.coverBookCoverPath = recentBooks[selectorIndex].coverBmpPath;
+      } else {
+        sHomeSessionCache.coverBookPath.clear();
+        sHomeSessionCache.coverBookCoverPath.clear();
+      }
+      sHomeSessionCache.coverValid = true;
+    }
+  }
   return true;
 }
 
 bool HomeActivity::restoreCoverBuffer() {
-  if (!coverBuffer || coverRectW <= 0 || coverRectH <= 0) return false;
-  return renderer.copyBufferToRegion(coverRectX, coverRectY, coverRectW, coverRectH, coverBuffer, coverBufferSize);
+  if (coverBuffer && coverRectW > 0 && coverRectH > 0) {
+    return renderer.copyBufferToRegion(coverRectX, coverRectY, coverRectW, coverRectH, coverBuffer, coverBufferSize);
+  }
+  if (!sHomeSessionCache.coverValid || !sHomeSessionCache.coverBuffer || sHomeSessionCache.coverRectW <= 0 ||
+      sHomeSessionCache.coverRectH <= 0) {
+    return false;
+  }
+  const bool darkModeEnabled = SETTINGS.screenInverted != 0;
+  if (sHomeSessionCache.coverInverted != darkModeEnabled || sHomeSessionCache.coverTheme != SETTINGS.uiTheme ||
+      sHomeSessionCache.coverWallpaperMode != SETTINGS.desktopWallpaperMode ||
+      sHomeSessionCache.coverUiScale != SETTINGS.uiScale ||
+      sHomeSessionCache.coverOrientation != static_cast<uint8_t>(renderer.getOrientation()) ||
+      sHomeSessionCache.coverScreenW != renderer.getScreenWidth() ||
+      sHomeSessionCache.coverScreenH != renderer.getScreenHeight()) {
+    return false;
+  }
+  std::string currentPath;
+  std::string currentCoverPath;
+  if (!recentBooks.empty() && selectorIndex >= 0 && selectorIndex < static_cast<int>(recentBooks.size())) {
+    currentPath = recentBooks[selectorIndex].path;
+    currentCoverPath = recentBooks[selectorIndex].coverBmpPath;
+  }
+  if (sHomeSessionCache.coverBookPath != currentPath || sHomeSessionCache.coverBookCoverPath != currentCoverPath) {
+    return false;
+  }
+  if (!renderer.copyBufferToRegion(sHomeSessionCache.coverRectX, sHomeSessionCache.coverRectY,
+                                   sHomeSessionCache.coverRectW, sHomeSessionCache.coverRectH,
+                                   sHomeSessionCache.coverBuffer, sHomeSessionCache.coverBufferSize)) {
+    return false;
+  }
+  coverRendered = true;
+  return true;
 }
 
 void HomeActivity::freeCoverBuffer() {
@@ -945,6 +1133,7 @@ void HomeActivity::freeCoverBuffer() {
 void HomeActivity::invalidateCoverCache() {
   coverRendered = false;
   freeCoverBuffer();
+  sHomeSessionCache.coverValid = false;
 }
 
 void HomeActivity::invalidatePolarityMismatchedCaches() {
@@ -1466,7 +1655,7 @@ void HomeActivity::render(RenderLock&&) {
       return;
     }
 
-    bool bufferRestored = coverBufferStored && restoreCoverBuffer();
+    bool bufferRestored = restoreCoverBuffer();
     if (!isEditorialTheme()) {
       GUI.drawHeader(renderer, UITheme::getHeaderRect(renderer, metrics.homeTopPadding), nullptr);
     }
@@ -1518,7 +1707,7 @@ void HomeActivity::render(RenderLock&&) {
   }
 
   renderer.clearScreen();
-  bool bufferRestored = coverBufferStored && restoreCoverBuffer();
+  bool bufferRestored = restoreCoverBuffer();
 
   auto menuItems = buildSelectableHomeMenuItems(hasReadingStats, hasBookmarks, hasClippings,
                                                 metrics.homeContinueReadingInMenu && !recentBooks.empty());
@@ -1628,7 +1817,7 @@ void HomeActivity::onReadingStatsOpen() {
         globalStats = GlobalReadingStats::load();
         showAllDevicesStats = GlobalReadingStats::hasSyncedStats();
         allDevicesGlobalStats = showAllDevicesStats ? GlobalReadingStats::loadAggregated(globalStats) : globalStats;
-        bookStatsCached = false;
+        invalidateBookStatsCache();
         updateHighlightedBookContext();
       }
       requestUpdate();
@@ -1644,7 +1833,7 @@ void HomeActivity::onReadingStatsOpen() {
         globalStats = GlobalReadingStats::load();
         showAllDevicesStats = GlobalReadingStats::hasSyncedStats();
         allDevicesGlobalStats = showAllDevicesStats ? GlobalReadingStats::loadAggregated(globalStats) : globalStats;
-        bookStatsCached = false;
+        invalidateBookStatsCache();
         updateHighlightedBookContext();
       }
       requestUpdate();

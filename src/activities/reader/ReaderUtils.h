@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <limits>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -107,7 +109,7 @@ inline void drawPageBackground(const GfxRenderer& renderer, const int startX, co
                                const int height, const int defaultLineHeight, int defaultFontAscender,
                                const uint8_t mode, const bool foregroundBlack, const PageBgLine* lines,
                                const size_t lineCount, const std::pair<int, int>* imageRanges = nullptr,
-                               const size_t imageRangeCount = 0) {
+                               const size_t imageRangeCount = 0, const int yOffsetPx = 0) {
   if (mode == CrossPointSettings::PAGE_BG_NONE || width <= 0 || height <= 0 || defaultLineHeight <= 0) return;
   const int endX = startX + width - 1;
   const int endY = startY + height - 1;
@@ -132,7 +134,7 @@ inline void drawPageBackground(const GfxRenderer& renderer, const int startX, co
   // Đặt tại đáy của mỗi dòng chữ (line.bottomY), tạo khoảng cách thông thoáng
   // tự nhiên ("cách chân chữ ra 1 khoảng") cho chân chữ và dấu nặng tiếng Việt,
   // tuyệt đối không chạm hay đè lên dấu nặng, đồng thời bao trọn thân chữ bên trong ô vuông.
-  static constexpr size_t kMaxUnderlines = 96;
+  static constexpr size_t kMaxUnderlines = 128;
   int underlineYs[kMaxUnderlines];
   size_t underlineCount = 0;
   auto addUnderline = [&](int y) {
@@ -142,43 +144,64 @@ inline void drawPageBackground(const GfxRenderer& renderer, const int startX, co
   };
 
   if (lines != nullptr && lineCount > 0) {
-    // 1. Phía trên dòng đầu tiên: lùi từng bước pitch từ mép trên dòng đầu tiên để không cắt ngang chữ lớn (heading)
-    for (int y = lines[0].topY; y >= 0; y -= pitch) {
-      addUnderline(y);
-    }
-
-    // 2. Đáy của từng dòng văn bản và các dòng trống ở đoạn văn ngắt
+    // 1. Ưu tiên thêm đường kẻ cho từng dòng văn bản và khoảng trống đoạn văn trước (tránh bị filler tràn budget)
     for (size_t i = 0; i < lineCount; ++i) {
-      int lineBottomY = lines[i].bottomY;
+      const int lineAscender = std::max(0, lines[i].baselineY - lines[i].topY);
+      int lineBottomY =
+          std::max(lines[i].baselineY + 1, lines[i].baselineY + std::max(4, lineAscender / 5) + yOffsetPx);
+      bool drawLineBottom = true;
       if (i + 1 < lineCount) {
-        const int nextTopY = lines[i + 1].topY;
-        // Giữ tối thiểu 2px khoảng hở trước dòng kế tiếp để không đè lên dấu/nét cao (nhất là khi dòng trên là chữ lớn)
-        if (lineBottomY > nextTopY - 2) {
-          lineBottomY = std::max(lines[i].baselineY + 2, nextTopY - 2);
+        const int nextAscender = std::max(0, lines[i + 1].baselineY - lines[i + 1].topY);
+        const int nextVisualTopY = lines[i + 1].topY + nextAscender / 4;
+        if (lineBottomY > nextVisualTopY - 2) {
+          if (nextVisualTopY - 2 >= lines[i].baselineY + 3) {
+            lineBottomY = nextVisualTopY - 2;
+          } else {
+            drawLineBottom = false;
+          }
         }
+      } else if (lineBottomY > endY && endY > lines[i].baselineY) {
+        lineBottomY = endY;
       }
-      addUnderline(lineBottomY);
+      if (drawLineBottom) {
+        addUnderline(lineBottomY);
+      }
 
       if (i + 1 < lineCount) {
+        const int nextAscender = std::max(0, lines[i + 1].baselineY - lines[i + 1].topY);
+        const int nextVisualTopY = lines[i + 1].topY + nextAscender / 4;
         const int gap = lines[i + 1].topY - lineBottomY;
         // Nếu khoảng cách giữa 2 dòng >= 0.8 lần pitch (đoạn văn ngắt), chèn đều các dòng trống
         if (gap >= static_cast<int>(pitch * 0.8f)) {
-          for (int y = lineBottomY + pitch; y + 2 <= lines[i + 1].topY; y += pitch) {
+          for (int y = lineBottomY + pitch; y <= nextVisualTopY - 2; y += pitch) {
             addUnderline(y);
           }
         }
       }
     }
 
+    // 2. Phía trên dòng đầu tiên (cùng pha với đường kẻ dòng đầu, chỉ chèn nếu cách xa mép trên)
+    const int firstAscender = std::max(0, lines[0].baselineY - lines[0].topY);
+    const int firstRuleY =
+        std::max(lines[0].baselineY + 1, lines[0].baselineY + std::max(4, firstAscender / 5) + yOffsetPx);
+    for (int y = firstRuleY - pitch; y > startY + 4; y -= pitch) {
+      addUnderline(y);
+    }
+
     // 3. Tiếp nối các đường kẻ phía dưới đến hết trang
-    const int lastLineY = lines[lineCount - 1].bottomY;
+    const int lastAscender = std::max(0, lines[lineCount - 1].baselineY - lines[lineCount - 1].topY);
+    const int lastLineY =
+        std::max(lines[lineCount - 1].baselineY + 1,
+                 lines[lineCount - 1].baselineY + std::max(4, lastAscender / 5) + yOffsetPx);
     for (int y = lastLineY + pitch; y <= endY; y += pitch) {
       addUnderline(y);
     }
   } else {
     // Fallback khi không có danh sách dòng (trang rỗng / preview)
-    for (int y = startY + pitch; y <= endY; y += pitch) {
-      addUnderline(y);
+    const int firstY =
+        startY + defaultFontAscender + std::max(4, defaultFontAscender / 5) + yOffsetPx;
+    for (int y = firstY; y <= endY; y += pitch) {
+      if (y > startY + 4) addUnderline(y);
     }
   }
 
@@ -191,7 +214,9 @@ inline void drawPageBackground(const GfxRenderer& renderer, const int startX, co
     bool insideGlyphBody = false;
     if (lines != nullptr) {
       for (size_t j = 0; j < lineCount; ++j) {
-        if (y > lines[j].topY && y <= lines[j].baselineY) {
+        const int jAscender = std::max(0, lines[j].baselineY - lines[j].topY);
+        const int jVisualTopY = lines[j].topY + jAscender / 4;
+        if (y >= jVisualTopY && y <= lines[j].baselineY) {
           insideGlyphBody = true;
           break;
         }
@@ -214,21 +239,23 @@ inline void drawPageBackground(const GfxRenderer& renderer, const int startX, co
     // 1. Kẻ các đường ngang (chạy thẳng từ mép trái x = 0 sang mép phải x = screenW - 1)
     for (size_t i = 0; i < underlineCount; ++i) {
       const int y = underlineYs[i];
-      if (y >= 0 && y <= endY && !isInsideImage(y)) {
+      if (y >= startY && y <= endY && !isInsideImage(y)) {
+        const int h = std::min(2, endY - y + 1);
         if (isDottedGrid) {
-          for (int x = 0; x < screenW; x += 4) {
-            renderer.drawPixel(x, y, foregroundBlack);
+          for (int x = 0; x < screenW; x += 6) {
+            renderer.fillRect(x, y, std::min(2, screenW - x), h, foregroundBlack);
           }
         } else {
-          renderer.drawLine(0, y, screenW - 1, y, 1, foregroundBlack);
+          renderer.fillRect(0, y, screenW, h, foregroundBlack);
         }
       }
     }
 
-    // 2. Kẻ các đường dọc (bước bằng cellStep, chạy thẳng qua toàn bộ chiều rộng từ x = 0 đến screenW - 1, từ đỉnh màn
-    // hình y = 0 đến endY)
+    // 2. Kẻ các đường dọc (bước bằng cellStep, giữ gọn trong vùng nội dung [startY, endY] để không đè status bar)
     auto drawVerticalLine = [&](int x) {
-      int segTop = 0;
+      const int w = std::min(2, screenW - x);
+      if (w <= 0) return;
+      int segTop = startY;
       while (segTop <= endY) {
         if (isInsideImage(segTop)) {
           segTop++;
@@ -239,11 +266,11 @@ inline void drawPageBackground(const GfxRenderer& renderer, const int startX, co
           segBottom++;
         }
         if (isDottedGrid) {
-          for (int y = segTop; y <= segBottom; y += 4) {
-            renderer.drawPixel(x, y, foregroundBlack);
+          for (int y = segTop; y <= segBottom; y += 6) {
+            renderer.fillRect(x, y, w, std::min(2, segBottom - y + 1), foregroundBlack);
           }
         } else {
-          renderer.drawLine(x, segTop, x, segBottom, 1, foregroundBlack);
+          renderer.fillRect(x, segTop, w, segBottom - segTop + 1, foregroundBlack);
         }
         segTop = segBottom + 1;
       }
@@ -263,66 +290,72 @@ inline void drawPageBackground(const GfxRenderer& renderer, const int startX, co
   // Chế độ Dòng kẻ / Gạch đứt / Chấm (Modes 1..6)
   switch (mode) {
     case CrossPointSettings::PAGE_BG_DOTS_SPARSE: {
-      // 1. Chấm thưa (mỗi chấm cách nhau 4px, tạo đường kẻ chấm thanh nhã như tập vở)
+      // 1. Chấm thưa 2x2px (cách nhau 6px để sắc nét trên màn e-ink)
       for (size_t i = 0; i < underlineCount; ++i) {
         const int y = underlineYs[i];
         if (y < startY || y > endY || isInsideImage(y)) continue;
-        for (int x = startX; x <= endX; x += 4) {
-          renderer.drawPixel(x, y, foregroundBlack);
+        const int h = std::min(2, endY - y + 1);
+        for (int x = startX; x <= endX; x += 6) {
+          renderer.fillRect(x, y, std::min(2, endX - x + 1), h, foregroundBlack);
         }
       }
       break;
     }
     case CrossPointSettings::PAGE_BG_DOTS_DENSE: {
-      // 2. Chấm dày (1 pixel vẽ, 1 pixel trống)
+      // 2. Chấm dày 2x2px (cách nhau 4px)
       for (size_t i = 0; i < underlineCount; ++i) {
         const int y = underlineYs[i];
         if (y < startY || y > endY || isInsideImage(y)) continue;
-        for (int x = startX; x <= endX; x += 2) {
-          renderer.drawPixel(x, y, foregroundBlack);
+        const int h = std::min(2, endY - y + 1);
+        for (int x = startX; x <= endX; x += 4) {
+          renderer.fillRect(x, y, std::min(2, endX - x + 1), h, foregroundBlack);
         }
       }
       break;
     }
     case CrossPointSettings::PAGE_BG_DASH_LIGHT: {
-      // 3. Đường gạch đứt mảnh (4px gạch, 4px trống)
+      // 3. Đường gạch đứt mảnh (4px gạch, 4px trống, dày 2px để rõ trên e-ink)
       for (size_t i = 0; i < underlineCount; ++i) {
         const int y = underlineYs[i];
         if (y < startY || y > endY || isInsideImage(y)) continue;
+        const int h = std::min(2, endY - y + 1);
         for (int x = startX; x <= endX; x += 8) {
           const int len = std::min(4, endX - x + 1);
-          renderer.drawLine(x, y, x + len - 1, y, 1, foregroundBlack);
+          renderer.fillRect(x, y, len, h, foregroundBlack);
         }
       }
       break;
     }
     case CrossPointSettings::PAGE_BG_DASH_HEAVY: {
-      // 4. Đường gạch đứt đậm (6px gạch, 4px trống, dày 2px)
+      // 4. Đường gạch đứt đậm (6px gạch, 4px trống, dày 3px)
       for (size_t i = 0; i < underlineCount; ++i) {
         const int y = underlineYs[i];
         if (y < startY || y > endY || isInsideImage(y)) continue;
+        const int h = std::min(3, endY - y + 1);
         for (int x = startX; x <= endX; x += 10) {
           const int len = std::min(6, endX - x + 1);
-          renderer.fillRect(x, y, len, 2, foregroundBlack);
+          renderer.fillRect(x, y, len, h, foregroundBlack);
         }
       }
       break;
     }
     case CrossPointSettings::PAGE_BG_LINE_LIGHT: {
-      // 5. Dòng kẻ mảnh 1px nằm ngay dưới chân từng dòng văn bản
+      // 5. Dòng kẻ mảnh 2px nằm ngay dưới chân từng dòng văn bản (đủ đậm nét trên e-ink)
       for (size_t i = 0; i < underlineCount; ++i) {
         const int y = underlineYs[i];
         if (y < startY || y > endY || isInsideImage(y)) continue;
-        renderer.drawLine(startX, y, endX, y, 1, foregroundBlack);
+        const int h = std::min(2, endY - y + 1);
+        renderer.fillRect(startX, y, width, h, foregroundBlack);
       }
       break;
     }
     case CrossPointSettings::PAGE_BG_LINE_HEAVY: {
-      // 6. Dòng kẻ đậm 2px nằm ngay dưới chân từng dòng văn bản
+      // 6. Dòng kẻ đậm 3px nằm ngay dưới chân từng dòng văn bản
       for (size_t i = 0; i < underlineCount; ++i) {
         const int y = underlineYs[i];
         if (y < startY || y > endY || isInsideImage(y)) continue;
-        renderer.fillRect(startX, y - 1, width, 2, foregroundBlack);
+        const int h = std::min(3, endY - y + 1);
+        renderer.fillRect(startX, y, width, h, foregroundBlack);
       }
       break;
     }
@@ -335,10 +368,10 @@ inline void drawPageBackground(const GfxRenderer& renderer, const int startX, co
                                const int height, const int defaultLineHeight, int defaultFontAscender,
                                const uint8_t mode, const bool foregroundBlack = readerForegroundBlack(),
                                const std::vector<PageBgLine>& lines = {},
-                               const std::vector<std::pair<int, int>>& imageRanges = {}) {
+                               const std::vector<std::pair<int, int>>& imageRanges = {}, const int yOffsetPx = 0) {
   drawPageBackground(renderer, startX, startY, width, height, defaultLineHeight, defaultFontAscender, mode,
                      foregroundBlack, lines.empty() ? nullptr : lines.data(), lines.size(),
-                     imageRanges.empty() ? nullptr : imageRanges.data(), imageRanges.size());
+                     imageRanges.empty() ? nullptr : imageRanges.data(), imageRanges.size(), yOffsetPx);
 }
 
 inline void drawPageBackground(const GfxRenderer& renderer, const int startX, const int startY, const int width,
@@ -518,6 +551,10 @@ enum class PageRefresh { Blocking, Async, GrayscaleBase };
 inline int xtcRefreshFrequency() {
   const int freq = SETTINGS.getRefreshFrequency();
   return freq == std::numeric_limits<int>::max() ? 15 : freq;
+}
+
+inline int refreshCountdownAfterPopup(const int refreshFrequency) {
+  return refreshFrequency == std::numeric_limits<int>::max() ? refreshFrequency : (refreshFrequency > 1 ? 2 : 1);
 }
 
 inline void displayWithRefreshCycle(const GfxRenderer& renderer, int& pagesUntilFullRefresh,

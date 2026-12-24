@@ -79,6 +79,7 @@ class LibraryIndexFile {
   bool recentRowsFor(const BookIdentity* books, size_t count, uint16_t* outRows);
 
   bool readRecord(uint16_t ordinal, ClixRecord& out);
+  bool readRecordsChunk(uint16_t startOrdinal, ClixRecord* out, uint16_t count);
   // V5 creation timestamp in the title-ordered side array. Zero means the
   // filesystem provided no creation time. Older versions have no such array.
   bool readCreationTime(uint16_t ordinal, uint32_t& out);

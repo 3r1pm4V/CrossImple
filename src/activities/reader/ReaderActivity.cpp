@@ -5,6 +5,8 @@
 #include <I18n.h>
 #include <Memory.h>
 
+#include <limits>
+
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "Epub.h"
@@ -34,6 +36,9 @@ int ReaderActivity::initialRefreshCountdown() const {
   if (!allowFastInitialRefresh) return 0;
 
   const int refreshFrequency = SETTINGS.getRefreshFrequency();
+  if (openingPopupShown) {
+    return ReaderUtils::refreshCountdownAfterPopup(refreshFrequency);
+  }
   return refreshFrequency > 1 ? refreshFrequency : 2;
 }
 
@@ -68,13 +73,14 @@ ReaderActivity::EpubOpenResult ReaderActivity::loadEpub(const std::string& path)
   // construction, so this check is valid before load(); a cached open loads in a blink -> no popup.
   const bool uncached = !Storage.exists((epub->getCachePath() + "/book.bin").c_str());
   if (uncached) {
-    // The popup replaces the restored Quick Resume frame, so the reader must clean it.
-    allowFastInitialRefresh = false;
+    // The popup replaces the previous frame with FAST_REFRESH; let page 1 also
+    // render with FAST_REFRESH and run HALF_REFRESH cleanup on page 2.
+    openingPopupShown = true;
     openingFeedback.showIndexing(renderer);
   } else {
     openingFeedback.finish();
   }
-  if (openingFeedback.showIfPending(renderer)) allowFastInitialRefresh = false;
+  if (openingFeedback.showIfPending(renderer)) openingPopupShown = true;
   // Lend the framebuffer's 48 KB for every EPUB load: even a cached book may
   // rebuild stale/missing CSS and need miniz's ~43 KB streaming workspace. The
   // panel keeps showing its last image, and the next activity redraws fully.
@@ -86,7 +92,7 @@ ReaderActivity::EpubOpenResult ReaderActivity::loadEpub(const std::string& path)
       xLocationLoadMode, true);
   if (loaded && !skipXLocations) epub->ensureOptimizerImageIndex();
   loan.end();
-  if (loaded && openingFeedback.showIfPending(renderer)) allowFastInitialRefresh = false;
+  if (loaded && openingFeedback.showIfPending(renderer)) openingPopupShown = true;
   // The reader applies its settings on entry; failed opens return to the original UI.
   renderer.setOrientation(previousOrientation);
   if (loaded) {

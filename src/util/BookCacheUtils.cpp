@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "sync/BookSyncFile.h"
+#include "RecentBooksStore.h"
+#include "util/TaskWatchdog.h"
 
 namespace {
 
@@ -477,4 +479,86 @@ bool clearBookCachePreservingUserState(const std::string& path, const bool sourc
 bool clearBookCacheDirectoryPreservingStats(const std::string& cachePath) {
   return clearCacheDirectoryPreservingFiles(cachePath, CACHE_CLEAR_USER_STATE_FILES,
                                             std::size(CACHE_CLEAR_USER_STATE_FILES), true, "clear_preserve_");
+}
+
+size_t pruneEmptyBookCacheDirectories(const size_t maxDirsKeep, const size_t maxDeletePerRun,
+                                      const std::string& activeBookPath) {
+  auto root = Storage.open("/.crosspoint");
+  if (!root || !root.isDirectory()) {
+    if (root) root.close();
+    return 0;
+  }
+
+  std::vector<std::string> protectedDirs;
+  auto addProtectedBook = [&protectedDirs](const std::string& bookPath) {
+    if (bookPath.empty()) return;
+    if (FsHelpers::hasEpubExtension(bookPath)) {
+      protectedDirs.push_back(Epub::cachePathForFilePath(bookPath, "/.crosspoint"));
+    } else if (FsHelpers::hasXtcExtension(bookPath)) {
+      protectedDirs.push_back(Xtc(bookPath, "/.crosspoint").getCachePath());
+    } else if (FsHelpers::hasTxtExtension(bookPath) || FsHelpers::hasMarkdownExtension(bookPath)) {
+      protectedDirs.push_back(Txt(bookPath, "/.crosspoint").getCachePath());
+    }
+  };
+  addProtectedBook(activeBookPath);
+  RECENT_BOOKS.ensureLoaded();
+  for (const auto& book : RECENT_BOOKS.getBooks()) {
+    addProtectedBook(book.path);
+  }
+
+  size_t totalBookDirs = 0;
+  const size_t maxCandidates = maxDeletePerRun * 3;
+  std::vector<std::string> candidates;
+  candidates.reserve(maxCandidates);
+  char name[128];
+
+  for (auto entry = root.openNextFile(); entry; entry = root.openNextFile()) {
+    resetTaskWatchdogIfSubscribed();
+    const bool isDir = entry.isDirectory();
+    const bool gotName = entry.getName(name, sizeof(name));
+    entry.close();
+    if (!isDir || !gotName || !isBookCacheDirectoryName(name)) {
+      continue;
+    }
+    ++totalBookDirs;
+    if (candidates.size() < maxCandidates) {
+      std::string fullPath = std::string("/.crosspoint/") + name;
+      if (std::find(protectedDirs.begin(), protectedDirs.end(), fullPath) == protectedDirs.end()) {
+        candidates.push_back(std::move(fullPath));
+      }
+    }
+  }
+  root.close();
+
+  if (totalBookDirs <= maxDirsKeep || candidates.empty()) {
+    return 0;
+  }
+
+  static constexpr const char* kKeepFiles[] = {
+      "progress.bin",   "progress.bin.bak", "stats.bin",           "bookmarks.bin",
+      "clippings.bin",  "sync.bin",         "reader_settings.bin", "dictionary_history.txt",
+  };
+
+  size_t pruned = 0;
+  const size_t excess = totalBookDirs - maxDirsKeep;
+  const size_t limit = std::min(excess, maxDeletePerRun);
+  for (size_t i = 0; i < candidates.size() && pruned < limit; ++i) {
+    resetTaskWatchdogIfSubscribed();
+    const std::string& dirPath = candidates[i];
+    bool hasUserData = false;
+    for (const char* fileName : kKeepFiles) {
+      if (Storage.exists((dirPath + "/" + fileName).c_str())) {
+        hasUserData = true;
+        break;
+      }
+    }
+    if (!hasUserData && clearBookCacheDirectoryPreservingStats(dirPath)) {
+      ++pruned;
+    }
+  }
+  if (pruned > 0) {
+    LOG_INF("CACHE", "Pruned %u empty book cache dirs (total was %u)", static_cast<unsigned>(pruned),
+            static_cast<unsigned>(totalBookDirs));
+  }
+  return pruned;
 }
