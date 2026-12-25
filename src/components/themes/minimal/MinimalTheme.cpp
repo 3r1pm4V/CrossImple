@@ -28,6 +28,7 @@
 #include "components/TouchRegistry.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
+#include "components/themes/DashboardStatsHelpers.h"
 #include "components/themes/SketchDraw.h"
 #include "components/themes/ThemeHomeHelpers.h"
 #include "components/UIThemeTokens.h"
@@ -144,19 +145,7 @@ const uint8_t* readerTypeIcon(const GlobalReadingStats& globalStats) {
 }
 
 void formatStreakStat(const GlobalReadingStats& globalStats, char* buf, const size_t len) {
-  if (len == 0) {
-    return;
-  }
-
-  ReadingStatsDateTime today;
-  const uint16_t streak =
-      getCurrentLocalReadingStatsDateTime(today) ? globalStats.currentReadingStreak(&today.date) : 0;
-  if (streak == 0) {
-    snprintf(buf, len, "%s", tr(STR_STATS_NO_STREAK));
-    return;
-  }
-
-  snprintf(buf, len, tr(STR_STATS_DAY_STREAK_FORMAT), static_cast<unsigned>(streak));
+  DashboardStatsHelpers::formatReadingStreakLabel(&globalStats, buf, len);
 }
 
 Rect coverImageRectForFrame(const Rect& coverRect);

@@ -26,6 +26,7 @@
 #include "activities/reader/ReadingStatsUtils.h"
 #include "components/TouchRegistry.h"
 #include "components/UITheme.h"
+#include "components/themes/DashboardStatsHelpers.h"
 #include "components/themes/SketchDraw.h"
 #include "components/themes/ThemeHomeHelpers.h"
 #include "components/UiAppHelpers.h"
@@ -309,12 +310,7 @@ DesktopStatsSnapshot collectDesktopStats(const GlobalReadingStats* globalStats) 
   out.weekMinutes = totalWeekSeconds / 60;
   out.avgMinutesPerDay = out.weekMinutes / (dow + 1);
 
-  if (globalStats) {
-    ReadingStatsDateTime statsNow{};
-    if (getCurrentLocalReadingStatsDateTime(statsNow)) {
-      out.streakDays = globalStats->currentReadingStreak(&statsNow.date);
-    }
-  }
+  out.streakDays = DashboardStatsHelpers::computeReadingStreakDays(globalStats);
   return out;
 }
 
@@ -416,9 +412,9 @@ void drawStatsCards(const GfxRenderer& renderer, const Rect& area, const GlobalR
 
 bool continueCardFocused = false;
 
-void drawBookThumbnail(const GfxRenderer& renderer, const Rect& thumbRect, const std::vector<RecentBook>& recentBooks) {
+bool drawBookThumbnail(const GfxRenderer& renderer, const Rect& thumbRect, const std::vector<RecentBook>& recentBooks) {
   if (recentBooks.empty()) {
-    return;
+    return false;
   }
   const RecentBook& book = recentBooks[0];
   const bool drewCover =
@@ -429,6 +425,7 @@ void drawBookThumbnail(const GfxRenderer& renderer, const Rect& thumbRect, const
     renderer.drawIcon(Book24Icon, thumbRect.x + (thumbRect.width - 24) / 2, thumbRect.y + (thumbRect.height - 24) / 2,
                       24, 24);
   }
+  return drewCover;
 }
 
 void drawContinueReadingOverlay(const GfxRenderer& renderer, const Rect& cardRect, const Rect& thumbRect,
@@ -595,9 +592,14 @@ void DesktopTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const s
   const DesktopLayout layout = computeDesktopLayout(renderer, rect);
   if (!coverRendered) {
     drawWallpaperArea(renderer, layout.wallpaperRect, true);
-    drawBookThumbnail(renderer, layout.bookThumbRect, recentBooks);
-    coverBufferStored = storeCoverBuffer();
-    coverRendered = true;
+    const bool drewCover = drawBookThumbnail(renderer, layout.bookThumbRect, recentBooks);
+    if (drewCover) {
+      coverBufferStored = storeCoverBuffer();
+      coverRendered = coverBufferStored;
+    } else {
+      coverBufferStored = false;
+      coverRendered = false;
+    }
   } else if (bufferRestored) {
     pendingWallpaperGrayscale = false;
   } else {

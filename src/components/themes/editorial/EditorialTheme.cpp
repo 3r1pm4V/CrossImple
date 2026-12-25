@@ -182,7 +182,7 @@ void drawStatusBadge(const GfxRenderer& renderer, const Rect& coverRect, const i
   renderer.fillRoundedRect(coverRect.x + badgeX + badgeW - 15, badgeY + badgeH / 2 - 3, 6, 6, 3, borderColor);
 }
 
-void drawCoverHero(const GfxRenderer& renderer, const Rect& coverRect, const std::vector<RecentBook>& recentBooks,
+bool drawCoverHero(const GfxRenderer& renderer, const Rect& coverRect, const std::vector<RecentBook>& recentBooks,
                    const char* badgeLabel, const bool inverted) {
   const bool fg = !inverted;
   const bool bg = inverted;
@@ -245,6 +245,7 @@ void drawCoverHero(const GfxRenderer& renderer, const Rect& coverRect, const std
   if (!recentBooks.empty()) {
     drawStatusBadge(renderer, coverRect, statusBarH, badgeLabel, inverted);
   }
+  return drewBitmap;
 }
 
 void drawTopStatusOverlay(const BaseTheme& theme, const GfxRenderer& renderer, const Rect& statusRect,
@@ -301,37 +302,11 @@ void drawBookInfoSection(const GfxRenderer& renderer, const Rect& infoRect, cons
   const int btnX = infoRect.x + infoRect.width - btnSize;
   const int textMaxW = showContinueButton ? (infoRect.width - btnSize - 14) : infoRect.width;
 
-  // Row 1: Chapter (right) + Author (left), reserving chapter width before truncating author.
-  int chapterReserveW = 0;
-  if (currentChapterTitle && currentChapterTitle[0] != '\0') {
-    const int maxChapW = std::min(160, std::max(60, infoRect.width / 2));
-    const auto chapTrunc = renderer.truncatedText(SMALL_FONT_ID, currentChapterTitle, maxChapW, EpdFontFamily::BOLD);
-    const int cw = renderer.getTextWidth(SMALL_FONT_ID, chapTrunc.c_str(), EpdFontFamily::BOLD);
-    renderer.drawText(SMALL_FONT_ID, infoRect.x + infoRect.width - cw, infoRect.y, chapTrunc.c_str(), fg,
-                      EpdFontFamily::BOLD);
-    chapterReserveW = cw + 12;
-  }
-
-  if (!book.author.empty()) {
-    const int authorMaxW = std::max(0, infoRect.width - chapterReserveW);
-    if (authorMaxW > 16) {
-      const int authorFont = renderer.filenameFontId(PLAYPEN_10_FONT_ID);
-      char noParen[192];
-      const char* cand = book.author.c_str();
-      if (renderer.getTextWidth(authorFont, cand, EpdFontFamily::REGULAR) > authorMaxW) {
-        ThemeHomeHelpers::stripParentheticals(cand, noParen, sizeof(noParen));
-        if (noParen[0] != '\0') cand = noParen;
-      }
-      const auto authorTrunc = renderer.truncatedText(authorFont, cand, authorMaxW, EpdFontFamily::REGULAR);
-      renderer.drawText(authorFont, infoRect.x, infoRect.y - 2, authorTrunc.c_str(), fg);
-    }
-  }
-
-  // Row 2: Title (left) + Circular "->" continue button (right)
-  const int titleY = infoRect.y + 22;
+  // Row 1: Book Title (left, always on top) + Circular "->" continue button (right)
+  const int titleY = infoRect.y;
   const int titleFont = renderer.filenameFontId(PLAYPEN_12_FONT_ID);
   const auto titleTrunc = renderer.truncatedText(titleFont, book.title.c_str(), textMaxW, EpdFontFamily::BOLD);
-  renderer.drawText(titleFont, infoRect.x, titleY + 4, titleTrunc.c_str(), fg, EpdFontFamily::BOLD);
+  renderer.drawText(titleFont, infoRect.x, titleY + 2, titleTrunc.c_str(), fg, EpdFontFamily::BOLD);
 
   if (showContinueButton) {
     const int btnCenterX = btnX + btnSize / 2;
@@ -352,6 +327,33 @@ void drawBookInfoSection(const GfxRenderer& renderer, const Rect& infoRect, cons
     if (gpio.hasTouch()) {
       TouchRegistry::getInstance().add(Rect{btnX - 4, titleY - 6, btnSize + 8, btnSize + 8}, 3,
                                        TouchRegistry::Button);
+    }
+  }
+
+  // Row 2: Author (left, below title) + Chapter (right)
+  const int row2Y = titleY + renderer.getLineHeight(titleFont) + 8;
+  int chapterReserveW = 0;
+  if (currentChapterTitle && currentChapterTitle[0] != '\0') {
+    const int maxChapW = std::min(160, std::max(60, infoRect.width / 2));
+    const auto chapTrunc = renderer.truncatedText(SMALL_FONT_ID, currentChapterTitle, maxChapW, EpdFontFamily::BOLD);
+    const int cw = renderer.getTextWidth(SMALL_FONT_ID, chapTrunc.c_str(), EpdFontFamily::BOLD);
+    renderer.drawText(SMALL_FONT_ID, infoRect.x + infoRect.width - cw, row2Y + 2, chapTrunc.c_str(), fg,
+                      EpdFontFamily::BOLD);
+    chapterReserveW = cw + 12;
+  }
+
+  if (!book.author.empty()) {
+    const int authorMaxW = std::max(0, infoRect.width - chapterReserveW);
+    if (authorMaxW > 16) {
+      const int authorFont = renderer.filenameFontId(PLAYPEN_10_FONT_ID);
+      char noParen[192];
+      const char* cand = book.author.c_str();
+      if (renderer.getTextWidth(authorFont, cand, EpdFontFamily::REGULAR) > authorMaxW) {
+        ThemeHomeHelpers::stripParentheticals(cand, noParen, sizeof(noParen));
+        if (noParen[0] != '\0') cand = noParen;
+      }
+      const auto authorTrunc = renderer.truncatedText(authorFont, cand, authorMaxW, EpdFontFamily::REGULAR);
+      renderer.drawText(authorFont, infoRect.x, row2Y, authorTrunc.c_str(), fg);
     }
   }
 
@@ -492,10 +494,15 @@ void EditorialTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const
   const char* badgeLabel = tr(STR_EDITORIAL_READING);
 
   if (!coverRendered) {
-    drawCoverHero(renderer, layout.coverRect, recentBooks, badgeLabel, inverted);
+    const bool drewCover = drawCoverHero(renderer, layout.coverRect, recentBooks, badgeLabel, inverted);
     drawTopStatusOverlay(*this, renderer, layout.statusBarRect, inverted);
-    coverBufferStored = storeCoverBuffer();
-    coverRendered = true;
+    if (drewCover) {
+      coverBufferStored = storeCoverBuffer();
+      coverRendered = coverBufferStored;
+    } else {
+      coverBufferStored = false;
+      coverRendered = false;
+    }
   } else if (bufferRestored) {
     drawTopStatusOverlay(*this, renderer, layout.statusBarRect, inverted);
   } else {

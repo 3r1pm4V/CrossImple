@@ -1,8 +1,14 @@
 #pragma once
 
+#include <I18n.h>
+#include <I18nKeys.h>
+
 #include <cstdint>
+#include <cstdio>
 
 #include "activities/reader/BookReadingStats.h"
+#include "activities/reader/GlobalReadingStats.h"
+#include "activities/reader/ReadingStatsUtils.h"
 
 namespace DashboardStatsHelpers {
 
@@ -33,6 +39,27 @@ inline bool estimatedTimeLeft(const BookReadingStats& stats, const float progres
   }
   if (usedCached != nullptr) *usedCached = false;
   return fallbackEstimatedTimeLeft(stats, progressPercent, seconds);
+}
+
+/** Single source of truth for reading streak calculation across all themes and stats views. */
+inline uint16_t computeReadingStreakDays(const GlobalReadingStats* globalStats) {
+  if (globalStats == nullptr) {
+    return 0;
+  }
+  ReadingStatsDateTime today{};
+  return getCurrentLocalReadingStatsDateTime(today) ? globalStats->currentReadingStreak(&today.date) : 0;
+}
+
+inline void formatReadingStreakLabel(const GlobalReadingStats* globalStats, char* buf, const size_t len) {
+  if (!buf || len == 0) {
+    return;
+  }
+  const uint16_t streak = computeReadingStreakDays(globalStats);
+  if (streak == 0) {
+    snprintf(buf, len, "%s", tr(STR_STATS_NO_STREAK));
+    return;
+  }
+  snprintf(buf, len, tr(STR_STATS_DAY_STREAK_FORMAT), static_cast<unsigned>(streak));
 }
 
 }  // namespace DashboardStatsHelpers

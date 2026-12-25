@@ -678,6 +678,7 @@ namespace {
 struct HomeSessionCache {
   uint32_t generation = 0;
   bool valid = false;
+  uint8_t uiTheme = 0;
   size_t recentStoreCount = 0;
   std::vector<RecentBook> recentStoreSnapshot;
   std::vector<RecentBook> recentBooks;
@@ -770,6 +771,7 @@ void HomeActivity::onEnter() {
   const size_t snapCount = std::min(storedRecentBooks.size(), static_cast<size_t>(recentBooksToLoad));
   bool recentCacheMatches =
       sHomeSessionCache.valid && sHomeSessionCache.generation == sHomeSessionGeneration &&
+      sHomeSessionCache.uiTheme == SETTINGS.uiTheme &&
       sHomeSessionCache.recentStoreCount == storedRecentBooks.size() &&
       sHomeSessionCache.recentStoreSnapshot.size() == snapCount;
   if (recentCacheMatches) {
@@ -781,6 +783,17 @@ void HomeActivity::onEnter() {
           cachedEntry.coverState != liveEntry.coverState) {
         recentCacheMatches = false;
         break;
+      }
+    }
+  }
+  if (recentCacheMatches && !sHomeSessionCache.recentBooks.empty()) {
+    int exactThumbW = 0;
+    int exactThumbH = 0;
+    const RecentBook& firstBook = sHomeSessionCache.recentBooks[0];
+    if (!firstBook.coverBmpPath.empty() && exactHomeCoverDimensions(exactThumbW, exactThumbH)) {
+      const std::string exactPath = exactHomeCoverPath(firstBook, exactThumbW, exactThumbH);
+      if (exactPath.empty() || !Storage.exists(exactPath.c_str())) {
+        recentCacheMatches = false;
       }
     }
   }
@@ -799,6 +812,7 @@ void HomeActivity::onEnter() {
     loadRecentBooks(recentBooksToLoad);
     sHomeSessionCache.generation = sHomeSessionGeneration;
     sHomeSessionCache.valid = true;
+    sHomeSessionCache.uiTheme = SETTINGS.uiTheme;
     sHomeSessionCache.recentStoreCount = storedRecentBooks.size();
     sHomeSessionCache.recentStoreSnapshot.assign(storedRecentBooks.begin(), storedRecentBooks.begin() + snapCount);
     sHomeSessionCache.recentBooks = recentBooks;

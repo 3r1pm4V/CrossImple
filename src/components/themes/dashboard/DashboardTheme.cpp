@@ -451,19 +451,11 @@ void formatStreakStat(const GlobalReadingStats* globalStats, char* buf, const si
   if (len == 0) {
     return;
   }
-  if (globalStats == nullptr) {
+  if (!halClock.isAvailable()) {
     snprintf(buf, len, "%s", tr(STR_STATS_NO_STREAK));
     return;
   }
-
-  ReadingStatsDateTime today;
-  const uint16_t streak =
-      getCurrentLocalReadingStatsDateTime(today) ? globalStats->currentReadingStreak(&today.date) : 0;
-  if (streak == 0) {
-    snprintf(buf, len, "%s", tr(STR_STATS_NO_STREAK));
-    return;
-  }
-  snprintf(buf, len, tr(STR_STATS_DAY_STREAK_FORMAT), static_cast<unsigned>(streak));
+  DashboardStatsHelpers::formatReadingStreakLabel(globalStats, buf, len);
 }
 
 void drawIconLabel(const GfxRenderer& renderer, const uint8_t* icon, const int iconX, const int centerY,
