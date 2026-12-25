@@ -28,6 +28,7 @@
 #include "components/TouchRegistry.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
+#include "components/themes/DashboardStatsHelpers.h"
 #include "components/icons/afternoon.h"
 #include "components/icons/book24.h"
 #include "components/icons/evening.h"
@@ -285,45 +286,17 @@ void formatCompactDuration(const uint32_t seconds, char* buf, const size_t len) 
   }
 }
 
-bool fallbackEstimatedTimeLeft(const BookReadingStats& stats, const float progressPercent, uint32_t& seconds) {
-  seconds = 0;
-  if (progressPercent <= 0.0f || progressPercent >= 100.0f || stats.totalReadingSeconds < 120) {
-    return false;
-  }
-  const float progress = progressPercent / 100.0f;
-  const float estimate = (static_cast<float>(stats.totalReadingSeconds) * (1.0f - progress)) / progress;
-  if (estimate <= 0.0f) {
-    return false;
-  }
-  seconds = static_cast<uint32_t>(estimate + 0.5f);
-  return seconds > 0;
-}
-
 bool estimatedTimeLeft(const BookReadingStats& stats, const float progressPercent, uint32_t& seconds) {
-  // Always compute from current progress percent and total reading seconds to ensure
-  // consistency. The cached estimatedTimeLeftSeconds may be from a previous session
-  // with different reading pace/progress, leading to illogical combinations like:
-  // Reading Time=2h 40m, Progress=22%, Time Left=2h 20m
-  const bool ok = fallbackEstimatedTimeLeft(stats, progressPercent, seconds);
+  bool usedCached = false;
+  const bool ok = DashboardStatsHelpers::estimatedTimeLeft(stats, progressPercent, seconds, &usedCached);
   if (ok) {
-    LOG_INF("DASH", "TimeLeft: source=fallback progress=%.2f%% totalSec=%lu estSec=%lu", progressPercent,
-            static_cast<unsigned long>(stats.totalReadingSeconds),
-            static_cast<unsigned long>(seconds));
+    LOG_DBG("DASH", "TimeLeft: source=%s progress=%.2f%% totalSec=%lu estSec=%lu",
+            usedCached ? "cached" : "fallback", progressPercent,
+            static_cast<unsigned long>(stats.totalReadingSeconds), static_cast<unsigned long>(seconds));
     return true;
   }
-  // Fallback failed (e.g., progressPercent out of range or totalReadingSeconds too small).
-  // Use cached estimate only as last resort; the cached value may be stale if progress
-  // has changed since it was computed, which is the root cause of bugs like:
-  //   Reading Time=2h 40m, Progress=22%, Time Left=2h 20m (illogical)
-  if (stats.estimatedTimeLeftSeconds > 0) {
-    seconds = stats.estimatedTimeLeftSeconds;
-    LOG_INF("DASH", "TimeLeft: using cached estimate progress=%.2f%% totalSec=%lu estSec=%lu",
-            progressPercent, static_cast<unsigned long>(stats.totalReadingSeconds),
-            static_cast<unsigned long>(stats.estimatedTimeLeftSeconds));
-    return true;
-  }
-  LOG_INF("DASH", "TimeLeft: unavailable progress=%.2f%% totalSec=%lu", progressPercent,
-            static_cast<unsigned long>(stats.totalReadingSeconds));
+  LOG_DBG("DASH", "TimeLeft: unavailable progress=%.2f%% totalSec=%lu", progressPercent,
+          static_cast<unsigned long>(stats.totalReadingSeconds));
   return false;
 }
 
