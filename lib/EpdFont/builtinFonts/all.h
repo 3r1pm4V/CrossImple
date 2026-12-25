@@ -49,3 +49,5 @@
 #include <builtinFonts/playpen_10_regular.h>
 #include <builtinFonts/playpen_12_bold.h>
 #include <builtinFonts/playpen_12_regular.h>
+#include <builtinFonts/playpen_22_bold.h>
+#include <builtinFonts/playpen_56_bold.h>
