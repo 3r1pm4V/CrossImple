@@ -20,6 +20,7 @@
 #include "RecentBooksStore.h"
 #include "SleepCollageLayout.h"
 #include "SleepCoverAssets.h"
+#include "components/themes/SketchDraw.h"
 #include "fontIds.h"
 #include "util/ScreenshotUtil.h"
 #include "util/TaskWatchdog.h"
@@ -423,13 +424,13 @@ void drawTypographicHeroFallback(const GfxRenderer& renderer, const int cx, cons
   const int y0 = cy - totalH / 2;
 
   renderer.fillRect(x0, y0, totalW, totalH, false);
-  renderer.drawRect(x0, y0, totalW, totalH, 1, true);
-  renderer.drawRect(x0 + kMat, y0 + kMat, w, h, 2, true);
+  SketchDraw::drawSketchRoundedRect(renderer, x0, y0, totalW, totalH, 0, 1, true, 5);
+  SketchDraw::drawSketchRoundedRect(renderer, x0 + kMat, y0 + kMat, w, h, 0, 2, true, 7);
 
   const int innerX = x0 + kMat + 8;
   const int innerW = w - 16;
-  const int titleFont = renderer.filenameFontId(UI_10_FONT_ID);
-  const int authorFont = renderer.filenameFontId(SMALL_FONT_ID);
+  const int titleFont = renderer.filenameFontId(PLAYPEN_12_FONT_ID);
+  const int authorFont = renderer.filenameFontId(PLAYPEN_10_FONT_ID);
 
   const auto titleLines =
       renderer.wrappedText(titleFont, title.empty() ? "CrossImple" : title.c_str(), innerW, 4, EpdFontFamily::BOLD);
@@ -442,7 +443,7 @@ void drawTypographicHeroFallback(const GfxRenderer& renderer, const int cx, cons
 
   if (!author.empty()) {
     const int divY = std::min(y0 + totalH - kMat - 42, ty + 8);
-    renderer.drawLine(innerX + 12, divY, innerX + innerW - 12, divY, true);
+    SketchDraw::drawSketchLine(renderer, innerX + 12, divY, innerX + innerW - 12, divY, 2, true, 11);
     const auto authorLines = renderer.wrappedText(authorFont, author.c_str(), innerW, 2);
     int ay = divY + 8;
     for (const auto& line : authorLines) {
