@@ -8,6 +8,7 @@
 #include <I18n.h>
 #include <I18nKeys.h>
 #include <Logging.h>
+#include <Utf8.h>
 
 #include <algorithm>
 #include <cmath>
@@ -18,9 +19,12 @@
 #include "RecentBooksStore.h"
 #include "components/UITheme.h"
 #include "components/themes/SketchDraw.h"
+#include "components/themes/ThemeTextHelpers.h"
 #include "fontIds.h"
 
 namespace ThemeHomeHelpers {
+
+using ThemeTextHelpers::containsCjk;
 
 inline void formatCompactDuration(const uint32_t seconds, char* buf, const size_t len) {
   if (!buf || len == 0) return;
@@ -130,13 +134,7 @@ inline int drawBookTitleAndAuthor(const GfxRenderer& renderer, const int x, cons
     }
     const std::string line = renderer.truncatedText(subFont, candidate, maxW, EpdFontFamily::REGULAR);
     const int subtitleY = curY + titleToAuthorGap;
-    bool hasCjk = false;
-    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(line.c_str()); *p != 0; ++p) {
-      if (*p >= 0xE2) {
-        hasCjk = true;
-        break;
-      }
-    }
+    const bool hasCjk = containsCjk(line.c_str());
     const int lw = centered ? renderer.getTextWidth(subFont, line.c_str(), EpdFontFamily::REGULAR) : 0;
     const int drawX = centered ? x + std::max(0, (maxW - lw) / 2) : x;
     renderer.drawText(subFont, drawX, subtitleY, line.c_str(), black, EpdFontFamily::REGULAR);

@@ -698,13 +698,7 @@ DashboardFooterLayout drawBookText(const GfxRenderer& renderer, const Rect& cove
     }
     const std::string line = renderer.truncatedText(subFont, candidate, textW, EpdFontFamily::REGULAR);
     const int subtitleY = textY + midGap;
-    bool hasCjk = false;
-    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(line.c_str()); *p != 0; ++p) {
-      if (*p >= 0xE2) {
-        hasCjk = true;
-        break;
-      }
-    }
+    const bool hasCjk = ThemeHomeHelpers::containsCjk(line.c_str());
     renderer.drawText(subFont, coverRect.x, subtitleY, line.c_str(), black, EpdFontFamily::REGULAR);
     if (hasCjk) {
       renderer.drawText(subFont, coverRect.x + 1, subtitleY, line.c_str(), black, EpdFontFamily::REGULAR);
