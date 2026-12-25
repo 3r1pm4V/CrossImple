@@ -102,14 +102,16 @@ std::string coverPathForRect(const RecentBook& book, const Rect& imageRect) {
   return UITheme::getCoverThumbPath(book.coverBmpPath, imageRect.width, imageRect.height);
 }
 
-void drawMissingBookCover(const GfxRenderer& renderer, const Rect& coverRect, const RecentBook& book) {
+void drawMissingBookCover(const GfxRenderer& renderer, const Rect& coverRect, const RecentBook& book,
+                          const Color backgroundColor = Color::White) {
+  const bool black = (backgroundColor == Color::White);
   renderer.fillRoundedRect(coverRect.x, coverRect.y, coverRect.width, coverRect.height, kCoverCornerRadius,
-                           Color::White);
+                           backgroundColor);
   SketchDraw::drawSketchRoundedRect(renderer, coverRect.x, coverRect.y, coverRect.width, coverRect.height,
-                                    kCoverCornerRadius, 2, true, 11);
+                                    kCoverCornerRadius, 2, black, 11);
 
   constexpr int iconSize = 32;
-  drawLucideIcon(renderer, icon_book_open_32, coverRect.x + (coverRect.width - iconSize) / 2, coverRect.y + 36);
+  drawLucideIcon(renderer, icon_book_open_32, coverRect.x + (coverRect.width - iconSize) / 2, coverRect.y + 36, black);
 
   constexpr int textPadding = 14;
   const int textW = coverRect.width - textPadding * 2;
@@ -121,7 +123,7 @@ void drawMissingBookCover(const GfxRenderer& renderer, const Rect& coverRect, co
     const int lineW =
         renderer.getTextWidth(renderer.filenameFontId(PLAYPEN_12_FONT_ID), line.c_str(), EpdFontFamily::BOLD);
     renderer.drawText(renderer.filenameFontId(PLAYPEN_12_FONT_ID), coverRect.x + (coverRect.width - lineW) / 2, textY,
-                      line.c_str(), true, EpdFontFamily::BOLD);
+                      line.c_str(), black, EpdFontFamily::BOLD);
     textY += lineH;
   }
 }
@@ -171,7 +173,7 @@ bool drawBookCover(const GfxRenderer& renderer, const Rect& coverRect, const Rec
   }
 
   if (!hasCover) {
-    drawMissingBookCover(renderer, coverRect, book);
+    drawMissingBookCover(renderer, coverRect, book, backgroundColor);
   } else {
     LOG_DBG("DASH", "Cover read ok: path='%s' req=%dx%d exists=1 freeHeap=%u", coverBmpPath.c_str(), coverRect.width,
             coverRect.height, freeHeap);
@@ -660,13 +662,13 @@ void DashboardTheme::drawSleepScreen(const GfxRenderer& renderer, const RecentBo
 
   const Rect contentRect{0, DashboardMetrics::values.homeTopPadding, renderer.getScreenWidth(),
                          DashboardMetrics::values.homeCoverTileHeight};
-  drawDashboardHeaderDecoration(renderer, contentRect, !inverted);
+  drawDashboardHeaderDecoration(renderer, contentRect, inverted);
   const Rect coverRect = coverRectForScreen(renderer, contentRect);
   drawBookCover(renderer, coverRect, book, inverted ? Color::White : Color::Black);
-  drawBookCoverDecoration(renderer, coverRect, !inverted);
+  drawBookCoverDecoration(renderer, coverRect, inverted);
   drawDashboardStats(renderer, coverRect, stats, progressPercent, showBookStatsForPath(book.path), inverted);
   const DashboardFooterLayout footerLayout = drawBookText(renderer, coverRect, book, currentChapterTitle, inverted);
-  drawDashboardFooterDecoration(renderer, coverRect, footerLayout.dividerY, footerLayout.footerCenterY, !inverted);
+  drawDashboardFooterDecoration(renderer, coverRect, footerLayout.dividerY, footerLayout.footerCenterY, inverted);
   if (SETTINGS.shouldTrackReadingStats()) {
     drawFooterStats(renderer, coverRect, footerLayout.footerCenterY, globalStats, !inverted);
   }
