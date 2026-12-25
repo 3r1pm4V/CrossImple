@@ -473,6 +473,9 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
             hasCover = false;
           }
           file.close();
+          if (!hasCover) {
+            Storage.remove(coverBmpPath.c_str());
+          }
         }
       }
 
@@ -518,16 +521,9 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
     const int titleFont = renderer.filenameFontId(PLAYPEN_12_FONT_ID);
     const int authorFont = renderer.filenameFontId(PLAYPEN_10_FONT_ID);
     auto titleLines = renderer.wrappedText(titleFont, book.title.c_str(), textWidth, 2, EpdFontFamily::BOLD);
-    char cleanAuthor[192];
-    const char* authorCand = book.author.c_str();
-    if (renderer.getTextWidth(authorFont, authorCand, EpdFontFamily::REGULAR) > textWidth) {
-      ThemeHomeHelpers::stripParentheticals(authorCand, cleanAuthor, sizeof(cleanAuthor));
-      if (cleanAuthor[0] != '\0') authorCand = cleanAuthor;
-    }
-    auto author = renderer.truncatedText(authorFont, authorCand, textWidth);
     const int titleLineHeight = renderer.getLineHeight(titleFont);
     const int statsLineHeight = renderer.getLineHeight(renderer.filenameFontId(SMALL_FONT_ID));
-    const int progressLineHeight = renderer.getLineHeight(renderer.filenameFontId(PLAYPEN_10_FONT_ID));
+    const int progressLineHeight = renderer.getLineHeight(PLAYPEN_10_FONT_ID);
     const int titleBlockHeight = titleLineHeight * static_cast<int>(titleLines.size());
     const int authorHeight = book.author.empty() ? 0 : (renderer.getLineHeight(authorFont) + 6);
     const bool hasStats = (stats != nullptr && stats->sessionCount > 0);
@@ -537,43 +533,31 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
     const int totalBlockHeight = titleBlockHeight + authorHeight + statsBlockHeight + progressBlockHeight;
     int titleY = tileY + tileHeight / 2 - totalBlockHeight / 2;
     const int textX = tileX + hPaddingInSelection + coverWidth + LyraMetrics::values.verticalSpacing;
-    for (const auto& line : titleLines) {
-      renderer.drawText(titleFont, textX, titleY, line.c_str(), true, EpdFontFamily::BOLD);
-      titleY += titleLineHeight;
-    }
-    if (!book.author.empty()) {
-      titleY += 6;
-      renderer.drawText(authorFont, textX, titleY, author.c_str(), true);
-      titleY += renderer.getLineHeight(authorFont);
-    }
+    titleY = ThemeHomeHelpers::drawBookTitleAndAuthor(renderer, textX, titleY, textWidth, book, nullptr, 2, 6, true,
+                                                      false);
     if (hasStats) {
       titleY += 6;
       char buf[48];
       char statLine[64];
-      BookReadingStats::formatDuration(stats->totalReadingSeconds, buf, sizeof(buf));
+      ThemeHomeHelpers::formatCompactDuration(stats->totalReadingSeconds, buf, sizeof(buf));
       snprintf(statLine, sizeof(statLine), "%s%s", tr(STR_STATS_TOTAL_TIME), buf);
       renderer.drawText(SMALL_FONT_ID, textX, titleY, statLine, true);
       titleY += statsLineHeight;
-      BookReadingStats::formatDuration(stats->totalReadingSeconds / stats->sessionCount, buf, sizeof(buf));
+      ThemeHomeHelpers::formatCompactDuration(stats->totalReadingSeconds / stats->sessionCount, buf, sizeof(buf));
       snprintf(statLine, sizeof(statLine), "%s: %s", tr(STR_STATS_AVG_SESSION_LBL), buf);
       renderer.drawText(SMALL_FONT_ID, textX, titleY, statLine, true);
       titleY += statsLineHeight;
     }
     if (hasProgress) {
       titleY += 8;
-      constexpr int progressBarHeight = 4;
+      constexpr int progressBarHeight = 6;
       const int progressBarWidth = textWidth;
       const int progressBarY = titleY + progressLineHeight + 2;
-      const int filledWidth =
-          std::clamp(static_cast<int>((progressPercent / 100.0f) * progressBarWidth), 0, progressBarWidth);
       char progressLabel[16];
       snprintf(progressLabel, sizeof(progressLabel), "%.0f%%", progressPercent);
-      renderer.drawText(UI_10_FONT_ID, textX, titleY, progressLabel, true, EpdFontFamily::BOLD);
-      renderer.drawRect(textX, progressBarY, progressBarWidth, progressBarHeight, true);
-      if (filledWidth > 0) {
-        renderer.fillRect(textX + 1, progressBarY + 1, std::max(0, filledWidth - 2),
-                          std::max(0, progressBarHeight - 2));
-      }
+      renderer.drawText(PLAYPEN_10_FONT_ID, textX, titleY, progressLabel, true, EpdFontFamily::BOLD);
+      SketchDraw::drawSketchProgressBar(renderer, textX, progressBarY, progressBarWidth, progressBarHeight,
+                                        progressPercent / 100.0f, true, 17);
     }
   } else {
     drawEmptyRecents(renderer, rect);
@@ -582,9 +566,9 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
 
 void LyraTheme::drawEmptyRecents(const GfxRenderer& renderer, const Rect rect) const {
   constexpr int padding = 48;
-  renderer.drawText(UI_12_FONT_ID, rect.x + padding,
-                    rect.y + rect.height / 2 - renderer.getLineHeight(UI_12_FONT_ID) - 2, tr(STR_NO_OPEN_BOOK), true,
-                    EpdFontFamily::BOLD);
+  renderer.drawText(PLAYPEN_12_FONT_ID, rect.x + padding,
+                    rect.y + rect.height / 2 - renderer.getLineHeight(PLAYPEN_12_FONT_ID) - 2, tr(STR_NO_OPEN_BOOK),
+                    true, EpdFontFamily::BOLD);
   renderer.drawText(UI_10_FONT_ID, rect.x + padding, rect.y + rect.height / 2 + 2, tr(STR_START_READING), true);
 }
 
