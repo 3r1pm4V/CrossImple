@@ -169,13 +169,13 @@ void drawCenteredStatsRow(const GfxRenderer& renderer, const uint8_t* icon, cons
     return;
   }
 
-  const int labelLineHeight = renderer.getLineHeight(UI_10_FONT_ID);
+  const int labelLineHeight = renderer.getLineHeight(PLAYPEN_10_FONT_ID);
   const int rowHeight = std::max(labelLineHeight, iconSize);
   const int topY = regionTop + std::max(0, regionHeight - rowHeight) / 2;
   const int availableWidth = std::max(1, screenWidth - kStatsFooterSideInset * 2);
   const int iconTextGap = 10;
-  const std::string text = renderer.truncatedText(UI_10_FONT_ID, label, availableWidth - iconSize - iconTextGap);
-  const int textWidth = renderer.getTextWidth(UI_10_FONT_ID, text.c_str());
+  const std::string text = renderer.truncatedText(PLAYPEN_10_FONT_ID, label, availableWidth - iconSize - iconTextGap);
+  const int textWidth = renderer.getTextWidth(PLAYPEN_10_FONT_ID, text.c_str());
   const int blockWidth = iconSize + iconTextGap + textWidth;
   const int iconX = (screenWidth - blockWidth) / 2;
   const int iconY = topY + (rowHeight - iconSize) / 2;
@@ -187,7 +187,7 @@ void drawCenteredStatsRow(const GfxRenderer& renderer, const uint8_t* icon, cons
   } else {
     renderer.drawIconInverted(icon, iconX, iconY, iconSize, iconSize);
   }
-  renderer.drawText(UI_10_FONT_ID, textX, textY, text.c_str(), inverted);
+  renderer.drawText(PLAYPEN_10_FONT_ID, textX, textY, text.c_str(), inverted);
 }
 
 int progressLabelBottomY(const GfxRenderer& renderer, const Rect& coverRect, const float progressPercent) {
@@ -196,9 +196,9 @@ int progressLabelBottomY(const GfxRenderer& renderer, const Rect& coverRect, con
   }
 
   const int durationY = coverRect.y + coverRect.height + kProgressBlockGap;
-  const int barY = durationY + renderer.getLineHeight(UI_10_FONT_ID) + kProgressBarGap;
+  const int barY = durationY + renderer.getLineHeight(PLAYPEN_10_FONT_ID) + kProgressBarGap;
   const int labelY = barY + kProgressBarHeight + kProgressLabelGap;
-  return labelY + renderer.getLineHeight(UI_10_FONT_ID);
+  return labelY + renderer.getLineHeight(PLAYPEN_10_FONT_ID);
 }
 
 void drawStatsOverlay(const GfxRenderer& renderer, const GlobalReadingStats& globalStats, const Rect& coverRect,
@@ -304,16 +304,8 @@ void drawProgressBlock(const GfxRenderer& renderer, const Rect& coverRect, const
   }
 
   const int progress = std::clamp(static_cast<int>(progressPercent + 0.5f), 0, 100);
-  const int fillW = (barW * progress) / 100;
-  if (inverted) {
-    renderer.drawRect(barX, barY, barW, kProgressBarHeight, false);
-    if (fillW > 0) {
-      renderer.fillRect(barX, barY, fillW, kProgressBarHeight, false);
-    }
-  } else {
-    SketchDraw::drawSketchProgressBar(renderer, barX, barY, barW, kProgressBarHeight,
-                                      static_cast<float>(progress) / 100.0f, true, 13);
-  }
+  SketchDraw::drawSketchProgressBar(renderer, barX, barY, barW, kProgressBarHeight,
+                                    static_cast<float>(progress) / 100.0f, textBlack, 13);
 
   char progressLabel[12];
   snprintf(progressLabel, sizeof(progressLabel), "%d%%", progress);
@@ -386,11 +378,14 @@ void drawBookCover(const GfxRenderer& renderer, const Rect& coverRect, const Rec
           renderer.drawBitmap(bitmap, bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height);
           renderer.maskRoundedRectOutsideCorners(bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height,
                                                  kCoverCornerRadius, backgroundColor);
-          renderer.drawRoundedRect(bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height, 1,
-                                   kCoverCornerRadius, true);
+          SketchDraw::drawSketchRoundedRect(renderer, bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height,
+                                            kCoverCornerRadius, 2, backgroundColor == Color::White, 5);
           hasCover = true;
         }
         file.close();
+        if (!hasCover) {
+          Storage.remove(coverBmpPath.c_str());
+        }
       }
     }
   }
