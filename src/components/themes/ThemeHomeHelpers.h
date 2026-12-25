@@ -212,6 +212,9 @@ inline bool drawCoverWithSketchBorder(const GfxRenderer& renderer, const Rect& c
             coverRect.height, freeHeap);
   }
   file.close();
+  if (!parsed) {
+    Storage.remove(coverBmpPath.c_str());
+  }
   return parsed;
 }
 

@@ -248,6 +248,9 @@ void drawBookCoverNoel(const GfxRenderer& renderer, const Rect& coverRect, const
         hasCover = true;
       }
       file.close();
+      if (!hasCover) {
+        Storage.remove(coverBmpPath.c_str());
+      }
     }
   }
 

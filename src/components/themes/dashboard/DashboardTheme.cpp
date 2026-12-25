@@ -157,6 +157,9 @@ bool drawBookCover(const GfxRenderer& renderer, const Rect& coverRect, const Rec
                 coverRect.width, coverRect.height, freeHeap);
       }
       file.close();
+      if (!hasCover) {
+        Storage.remove(coverBmpPath.c_str());
+      }
     } else {
       LOG_INF("DASH", "Cover read openErr: path='%s' req=%dx%d exists=1 freeHeap=%u", coverBmpPath.c_str(),
               coverRect.width, coverRect.height, freeHeap);

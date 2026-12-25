@@ -1,4 +1,5 @@
 #include "Epub.h"
+#include "Epub/AtomicThumbWriter.h"
 
 #include <ArduinoJson.h>
 #include <FsHelpers.h>
@@ -1606,28 +1607,17 @@ bool Epub::generateThumbBmpInternal(int width, int height, const bool adaptiveCo
       return false;
     }
 
-    FsFile coverJpg;
-    if (!Storage.openFileForRead("EBP", coverJpgPath, coverJpg)) {
-      return false;
-    }
-
-    FsFile thumbBmp;
-    if (!Storage.openFileForWrite("EBP", thumbPath, thumbBmp)) {
-      coverJpg.close();
-      return false;
-    }
     int THUMB_TARGET_WIDTH = width;
     int THUMB_TARGET_HEIGHT = height;
     releaseReaderSdFontCachesBeforeCoverDecode(renderer, readerFontId, "thumbnail JPG decode");
-    const bool success = JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(coverJpg, thumbBmp, THUMB_TARGET_WIDTH,
-                                                                             THUMB_TARGET_HEIGHT, adaptiveContain);
-    // Explicitly close() files before leaving the converter path.
-    coverJpg.close();
-    thumbBmp.close();
-
+    const bool success = EpubAtomicThumb::writeAtomicBmpWithTemp<decltype(Storage), FsFile>(
+        Storage, "EBP", coverJpgPath, thumbPath,
+        [THUMB_TARGET_WIDTH, THUMB_TARGET_HEIGHT, adaptiveContain](FsFile& coverJpg, FsFile& thumbBmp) {
+          return JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(coverJpg, thumbBmp, THUMB_TARGET_WIDTH,
+                                                                     THUMB_TARGET_HEIGHT, adaptiveContain);
+        });
     if (!success) {
       LOG_ERR("EBP", "Failed to generate thumb BMP from JPG cover image");
-      Storage.remove(thumbPath.c_str());
     }
     return success;
   } else if (FsHelpers::hasPngExtension(coverImageHref)) {
@@ -1636,28 +1626,17 @@ bool Epub::generateThumbBmpInternal(int width, int height, const bool adaptiveCo
       return false;
     }
 
-    FsFile coverPng;
-    if (!Storage.openFileForRead("EBP", coverPngPath, coverPng)) {
-      return false;
-    }
-
-    FsFile thumbBmp;
-    if (!Storage.openFileForWrite("EBP", thumbPath, thumbBmp)) {
-      coverPng.close();
-      return false;
-    }
     int THUMB_TARGET_WIDTH = width;
     int THUMB_TARGET_HEIGHT = height;
     releaseReaderSdFontCachesBeforeCoverDecode(renderer, readerFontId, "thumbnail PNG decode");
-    const bool success = PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(coverPng, thumbBmp, THUMB_TARGET_WIDTH,
-                                                                           THUMB_TARGET_HEIGHT, adaptiveContain);
-    // Explicitly close() files before leaving the converter path.
-    coverPng.close();
-    thumbBmp.close();
-
+    const bool success = EpubAtomicThumb::writeAtomicBmpWithTemp<decltype(Storage), FsFile>(
+        Storage, "EBP", coverPngPath, thumbPath,
+        [THUMB_TARGET_WIDTH, THUMB_TARGET_HEIGHT, adaptiveContain](FsFile& coverPng, FsFile& thumbBmp) {
+          return PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(coverPng, thumbBmp, THUMB_TARGET_WIDTH,
+                                                                   THUMB_TARGET_HEIGHT, adaptiveContain);
+        });
     if (!success) {
       LOG_ERR("EBP", "Failed to generate thumb BMP from PNG cover image");
-      Storage.remove(thumbPath.c_str());
     }
     return success;
   } else if (FsHelpers::hasGifExtension(coverImageHref)) {
