@@ -31,4 +31,18 @@ class DashboardTheme : public MinimalTheme {
   void drawSleepScreen(const GfxRenderer& renderer, const RecentBook& book, const BookReadingStats* stats,
                        const GlobalReadingStats* globalStats, float progressPercent = -1.0f,
                        const char* currentChapterTitle = nullptr, bool inverted = false) const;
+
+ protected:
+  virtual void drawDashboardHeaderDecoration(const GfxRenderer& renderer, const Rect& rect, bool black) const {
+    (void)renderer;
+    (void)rect;
+    (void)black;
+  }
+  virtual void drawBookCoverDecoration(const GfxRenderer& renderer, const Rect& coverRect, bool black) const {
+    (void)renderer;
+    (void)coverRect;
+    (void)black;
+  }
+  virtual void drawDashboardFooterDecoration(const GfxRenderer& renderer, const Rect& coverRect, int dividerY,
+                                             int footerCenterY, bool black) const;
 };

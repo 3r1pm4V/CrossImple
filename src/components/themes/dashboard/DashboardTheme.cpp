@@ -494,29 +494,29 @@ void drawRightAlignedIconLabel(const GfxRenderer& renderer, const uint8_t* icon,
 
 void drawLeftAnchoredFooterStat(const GfxRenderer& renderer, const int labelX, const int centerY, const int maxTextW,
                                 const char* value, const char* label, const bool inverted = false) {
-  const int valueLineH = renderer.getLineHeight(UI_12_FONT_ID);
+  const int valueLineH = renderer.getLineHeight(PLAYPEN_12_FONT_ID);
   const int labelLineH = renderer.getLineHeight(UI_10_FONT_ID);
   const int totalH = valueLineH + kStatsValueLabelGap + labelLineH;
-  const int valueW = renderer.getTextWidth(UI_12_FONT_ID, value, EpdFontFamily::BOLD);
+  const int valueW = renderer.getTextWidth(PLAYPEN_12_FONT_ID, value, EpdFontFamily::BOLD);
   const std::string visibleLabel = renderer.truncatedText(UI_10_FONT_ID, label, maxTextW);
   const int labelW = renderer.getTextWidth(UI_10_FONT_ID, visibleLabel.c_str());
   const int topY = centerY - totalH / 2;
-  renderer.drawText(UI_12_FONT_ID, labelX + (labelW - valueW) / 2, topY, value, !inverted, EpdFontFamily::BOLD);
+  renderer.drawText(PLAYPEN_12_FONT_ID, labelX + (labelW - valueW) / 2, topY, value, !inverted, EpdFontFamily::BOLD);
   renderer.drawText(UI_10_FONT_ID, labelX, topY + valueLineH + kStatsValueLabelGap, visibleLabel.c_str(), !inverted);
 }
 
 void drawRightAnchoredFooterStat(const GfxRenderer& renderer, const int labelRightX, const int centerY,
                                  const int maxTextW, const char* value, const char* label,
                                  const bool inverted = false) {
-  const int valueLineH = renderer.getLineHeight(UI_12_FONT_ID);
+  const int valueLineH = renderer.getLineHeight(PLAYPEN_12_FONT_ID);
   const int labelLineH = renderer.getLineHeight(UI_10_FONT_ID);
   const int totalH = valueLineH + kStatsValueLabelGap + labelLineH;
-  const int valueW = renderer.getTextWidth(UI_12_FONT_ID, value, EpdFontFamily::BOLD);
+  const int valueW = renderer.getTextWidth(PLAYPEN_12_FONT_ID, value, EpdFontFamily::BOLD);
   const std::string visibleLabel = renderer.truncatedText(UI_10_FONT_ID, label, maxTextW);
   const int labelW = renderer.getTextWidth(UI_10_FONT_ID, visibleLabel.c_str());
   const int labelX = labelRightX - labelW;
   const int topY = centerY - totalH / 2;
-  renderer.drawText(UI_12_FONT_ID, labelX + (labelW - valueW) / 2, topY, value, !inverted, EpdFontFamily::BOLD);
+  renderer.drawText(PLAYPEN_12_FONT_ID, labelX + (labelW - valueW) / 2, topY, value, !inverted, EpdFontFamily::BOLD);
   renderer.drawText(UI_10_FONT_ID, labelX, topY + valueLineH + kStatsValueLabelGap, visibleLabel.c_str(), !inverted);
 }
 
@@ -528,13 +528,9 @@ int computeFooterCenterY(const GfxRenderer& renderer) {
   return safe.y + safe.height - kFooterBottomToDockGap - footerHalfH;
 }
 
-void drawFooterStats(const GfxRenderer& renderer, const Rect& coverRect, const int dividerY, const int centerY,
+void drawFooterStats(const GfxRenderer& renderer, const Rect& coverRect, const int centerY,
                      const GlobalReadingStats* globalStats, const bool inverted = false) {
   const int inset = contentInset(renderer);
-  if (dividerY > coverRect.y + coverRect.height) {
-    SketchDraw::drawSketchLine(renderer, inset, dividerY, renderer.getScreenWidth() - inset, dividerY, 2, !inverted,
-                               21);
-  }
 
   if (!halClock.isAvailable()) {
     char totalTime[40];
@@ -606,6 +602,16 @@ DashboardFooterLayout drawBookText(const GfxRenderer& renderer, const Rect& cove
 }
 }  // namespace
 
+void DashboardTheme::drawDashboardFooterDecoration(const GfxRenderer& renderer, const Rect& coverRect,
+                                                   const int dividerY, const int footerCenterY,
+                                                   const bool black) const {
+  (void)footerCenterY;
+  const int inset = contentInset(renderer);
+  if (dividerY > coverRect.y + coverRect.height) {
+    SketchDraw::drawSketchLine(renderer, inset, dividerY, renderer.getScreenWidth() - inset, dividerY, 2, black, 21);
+  }
+}
+
 void DashboardTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std::vector<RecentBook>& recentBooks,
                                          int selectorIndex, bool& coverRendered, bool& coverBufferStored,
                                          bool& bufferRestored, const std::function<bool()>& storeCoverBuffer,
@@ -614,10 +620,13 @@ void DashboardTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const
   (void)selectorIndex;
   (void)bufferRestored;
 
+  drawDashboardHeaderDecoration(renderer, rect, true);
+
   const Rect coverRect = coverRectForScreen(renderer, rect);
   if (recentBooks.empty()) {
     SketchDraw::drawSketchRoundedRect(renderer, coverRect.x, coverRect.y, coverRect.width, coverRect.height,
-                                    kCoverCornerRadius, 2, true, 11);
+                                      kCoverCornerRadius, 2, true, 11);
+    drawBookCoverDecoration(renderer, coverRect, true);
     coverRendered = false;
     coverBufferStored = false;
     return;
@@ -625,6 +634,7 @@ void DashboardTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const
 
   if (!coverRendered) {
     const bool drewRealCover = drawBookCover(renderer, coverRect, recentBooks[0], Color::White);
+    drawBookCoverDecoration(renderer, coverRect, true);
     if (drewRealCover) {
       coverBufferStored = storeCoverBuffer();
       coverRendered = coverBufferStored;
@@ -637,8 +647,9 @@ void DashboardTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const
 
   drawDashboardStats(renderer, coverRect, stats, progressPercent, showBookStatsForPath(recentBooks[0].path));
   const DashboardFooterLayout footerLayout = drawBookText(renderer, coverRect, recentBooks[0], currentChapterTitle);
+  drawDashboardFooterDecoration(renderer, coverRect, footerLayout.dividerY, footerLayout.footerCenterY, true);
   if (SETTINGS.shouldTrackReadingStats()) {
-    drawFooterStats(renderer, coverRect, footerLayout.dividerY, footerLayout.footerCenterY, globalStats);
+    drawFooterStats(renderer, coverRect, footerLayout.footerCenterY, globalStats);
   }
 }
 
@@ -649,11 +660,14 @@ void DashboardTheme::drawSleepScreen(const GfxRenderer& renderer, const RecentBo
 
   const Rect contentRect{0, DashboardMetrics::values.homeTopPadding, renderer.getScreenWidth(),
                          DashboardMetrics::values.homeCoverTileHeight};
+  drawDashboardHeaderDecoration(renderer, contentRect, !inverted);
   const Rect coverRect = coverRectForScreen(renderer, contentRect);
   drawBookCover(renderer, coverRect, book, inverted ? Color::White : Color::Black);
+  drawBookCoverDecoration(renderer, coverRect, !inverted);
   drawDashboardStats(renderer, coverRect, stats, progressPercent, showBookStatsForPath(book.path), inverted);
   const DashboardFooterLayout footerLayout = drawBookText(renderer, coverRect, book, currentChapterTitle, inverted);
+  drawDashboardFooterDecoration(renderer, coverRect, footerLayout.dividerY, footerLayout.footerCenterY, !inverted);
   if (SETTINGS.shouldTrackReadingStats()) {
-    drawFooterStats(renderer, coverRect, footerLayout.dividerY, footerLayout.footerCenterY, globalStats, !inverted);
+    drawFooterStats(renderer, coverRect, footerLayout.footerCenterY, globalStats, !inverted);
   }
 }
