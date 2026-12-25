@@ -162,6 +162,9 @@ void RoundedRaffTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
             hasCover = false;
           }
           file.close();
+          if (!hasCover) {
+            Storage.remove(coverBmpPath.c_str());
+          }
         }
       }
 
@@ -194,7 +197,7 @@ void RoundedRaffTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
                              false, false, true, true, Color::LightGray);
   } else {
     renderer.fillRoundedRect(tileX, tileY, tileWidth, tileHeight, kRowRadius, Color::LightGray);
-    renderer.drawCenteredText(kTitleFontId, rect.y + rect.height / 2 - renderer.getLineHeight(kTitleFontId) / 2,
+    renderer.drawCenteredText(PLAYPEN_12_FONT_ID, rect.y + rect.height / 2 - renderer.getLineHeight(PLAYPEN_12_FONT_ID) / 2,
                               tr(STR_NO_OPEN_BOOK));
   }
 }
