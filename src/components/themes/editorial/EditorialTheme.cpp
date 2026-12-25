@@ -211,6 +211,9 @@ void drawCoverHero(const GfxRenderer& renderer, const Rect& coverRect, const std
           fullBleed = (drawnRect.width >= contentRect.width - 4 && drawnRect.height >= contentRect.height - 4);
         }
         file.close();
+        if (!drewBitmap) {
+          Storage.remove(coverPath.c_str());
+        }
       }
     }
   }
@@ -218,21 +221,23 @@ void drawCoverHero(const GfxRenderer& renderer, const Rect& coverRect, const std
   if (!drewBitmap) {
     renderer.fillRect(coverRect.x, coverRect.y, coverRect.width, coverRect.height, bg);
     if (!recentBooks.empty()) {
-      const auto title = renderer.truncatedText(UI_12_FONT_ID, recentBooks[0].title.c_str(), coverRect.width - 64,
+      const int fallbackFont = renderer.filenameFontId(PLAYPEN_12_FONT_ID);
+      const auto title = renderer.truncatedText(fallbackFont, recentBooks[0].title.c_str(), coverRect.width - 64,
                                                 EpdFontFamily::BOLD);
-      const int tw = renderer.getTextWidth(UI_12_FONT_ID, title.c_str(), EpdFontFamily::BOLD);
-      renderer.drawText(UI_12_FONT_ID, coverRect.x + (coverRect.width - tw) / 2,
+      const int tw = renderer.getTextWidth(fallbackFont, title.c_str(), EpdFontFamily::BOLD);
+      renderer.drawText(fallbackFont, coverRect.x + (coverRect.width - tw) / 2,
                         coverRect.y + coverRect.height / 2 - 12, title.c_str(), fg, EpdFontFamily::BOLD);
     } else {
       const char* emptyLabel = tr(STR_NO_RECENT_BOOKS);
-      const int tw = renderer.getTextWidth(UI_10_FONT_ID, emptyLabel);
-      renderer.drawText(UI_10_FONT_ID, coverRect.x + (coverRect.width - tw) / 2, coverRect.y + coverRect.height / 2,
+      const int emptyFont = renderer.filenameFontId(PLAYPEN_10_FONT_ID);
+      const int tw = renderer.getTextWidth(emptyFont, emptyLabel);
+      renderer.drawText(emptyFont, coverRect.x + (coverRect.width - tw) / 2, coverRect.y + coverRect.height / 2,
                         emptyLabel, fg);
     }
   }
 
-  renderer.drawLine(coverRect.x, coverRect.y + coverRect.height - 1, coverRect.x + coverRect.width,
-                    coverRect.y + coverRect.height - 1, fg);
+  SketchDraw::drawSketchLine(renderer, coverRect.x, coverRect.y + coverRect.height - 1, coverRect.x + coverRect.width,
+                             coverRect.y + coverRect.height - 1, 2, fg, 7);
 
   // Subtle corner framing inside the hero cover
   drawCornerBrackets(renderer, coverRect, statusBarH, !drewBitmap || !fullBleed ? fg : !fg);
@@ -378,7 +383,7 @@ const char* weekdayShortLabel(const int dowIndex) {
 
 void drawStatsSection(const GfxRenderer& renderer, const Rect& statsRect, const bool inverted) {
   const bool fg = !inverted;
-  renderer.drawLine(statsRect.x, statsRect.y, statsRect.x + statsRect.width, statsRect.y, fg);
+  SketchDraw::drawSketchLine(renderer, statsRect.x, statsRect.y, statsRect.x + statsRect.width, statsRect.y, 2, fg, 11);
 
   const int topY = statsRect.y + 10;
   const int splitX = statsRect.x + (statsRect.width * 42) / 100;
@@ -407,11 +412,20 @@ void drawStatsSection(const GfxRenderer& renderer, const Rect& statsRect, const 
     todayMinutes = last7Minutes[6];
   }
 
-  // Left: TODAY + X min
+  // Left: TODAY + compact duration ("2h 40m")
   renderer.drawText(SMALL_FONT_ID, statsRect.x, topY, tr(STR_STATS_TODAY_LBL), fg);
-  char todayBuf[24];
-  snprintf(todayBuf, sizeof(todayBuf), tr(STR_SLEEP_TIMER_VALUE_FORMAT), static_cast<unsigned>(todayMinutes));
-  renderer.drawText(UI_12_FONT_ID, statsRect.x, topY + 26, todayBuf, fg, EpdFontFamily::BOLD);
+  char todayBuf[32];
+  if (todayMinutes == 0) {
+    snprintf(todayBuf, sizeof(todayBuf), "0m");
+  } else {
+    ThemeHomeHelpers::formatCompactDuration(todayMinutes * 60u, todayBuf, sizeof(todayBuf));
+  }
+  const int maxTodayW = std::max(1, splitX - statsRect.x - 8);
+  int todayFont = PLAYPEN_12_FONT_ID;
+  if (renderer.getTextWidth(todayFont, todayBuf, EpdFontFamily::BOLD) > maxTodayW) {
+    todayFont = PLAYPEN_10_FONT_ID;
+  }
+  renderer.drawText(todayFont, statsRect.x, topY + 26, todayBuf, fg, EpdFontFamily::BOLD);
 
   // Right: LAST 7 DAYS + 7-bar mini chart + weekday labels
   renderer.drawText(SMALL_FONT_ID, splitX, topY, tr(STR_EDITORIAL_LAST_7_DAYS), fg);
