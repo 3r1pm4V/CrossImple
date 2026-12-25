@@ -238,12 +238,12 @@ void drawHeaderStrip(const GfxRenderer& renderer, const HomeLauncherData& data) 
   }
   std::snprintf(batBuf, sizeof(batBuf), "%d%%", data.batteryPercent);
 
-  renderer.drawText(UI_12_FONT_ID, data.contentRect.x + kCardMarginX, y, timeBuf, true, EpdFontFamily::BOLD);
-  const int dateW = renderer.getTextWidth(UI_12_FONT_ID, dateBuf, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, data.contentRect.x + (data.contentRect.width - dateW) / 2, y, dateBuf, true,
+  renderer.drawText(SMALL_FONT_ID, data.contentRect.x + kCardMarginX, y, timeBuf, true, EpdFontFamily::BOLD);
+  const int dateW = renderer.getTextWidth(SMALL_FONT_ID, dateBuf, EpdFontFamily::BOLD);
+  renderer.drawText(SMALL_FONT_ID, data.contentRect.x + (data.contentRect.width - dateW) / 2, y, dateBuf, true,
                     EpdFontFamily::BOLD);
-  const int batW = renderer.getTextWidth(UI_12_FONT_ID, batBuf, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, data.contentRect.x + data.contentRect.width - kCardMarginX - batW, y, batBuf, true,
+  const int batW = renderer.getTextWidth(SMALL_FONT_ID, batBuf, EpdFontFamily::BOLD);
+  renderer.drawText(SMALL_FONT_ID, data.contentRect.x + data.contentRect.width - kCardMarginX - batW, y, batBuf, true,
                     EpdFontFamily::BOLD);
 }
 
