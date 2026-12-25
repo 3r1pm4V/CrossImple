@@ -392,9 +392,16 @@ void HomeCardLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunc
 
   const int footY = tableHdrBotY + 5 * rowH + 28;
   renderer.drawText(SMALL_FONT_ID, innerX, footY + 4, tr(STR_CARD_TODAY), true);
-  const int todayFontId = scalableBuiltinReaderFontId(0, 18);
   char todayBuf[24];
-  std::snprintf(todayBuf, sizeof(todayBuf), tr(STR_CARD_MINUTES_FMT), static_cast<unsigned long>(data.todayMinutes));
+  if (data.todayMinutes == 0) {
+    std::snprintf(todayBuf, sizeof(todayBuf), "0m");
+  } else {
+    ThemeHomeHelpers::formatCompactDuration(data.todayMinutes * 60u, todayBuf, sizeof(todayBuf));
+  }
+  const int todayMaxW = std::max(1, innerW - renderer.getTextWidth(SMALL_FONT_ID, tr(STR_CARD_TODAY)) - 12);
+  const int todayFontId =
+      renderer.getTextWidth(PLAYPEN_22_FONT_ID, todayBuf, EpdFontFamily::BOLD) > todayMaxW ? PLAYPEN_12_FONT_ID
+                                                                                          : PLAYPEN_22_FONT_ID;
   const int tw = renderer.getTextWidth(todayFontId, todayBuf, EpdFontFamily::BOLD);
   renderer.drawText(todayFontId, innerX + innerW - tw, footY, todayBuf, true, EpdFontFamily::BOLD);
   fullFrameCache_.captureFromFramebuffer(renderer, data.screenW, data.screenH, stateTag);

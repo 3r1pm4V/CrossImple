@@ -29,6 +29,10 @@ using ThemeTextHelpers::stripParentheticals;
 
 inline void formatCompactDuration(const uint32_t seconds, char* buf, const size_t len) {
   if (!buf || len == 0) return;
+  if (seconds == 0) {
+    snprintf(buf, len, "0m");
+    return;
+  }
   if (seconds < 60) {
     snprintf(buf, len, "%s", tr(STR_STATS_LESS_THAN_MIN));
     return;

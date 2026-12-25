@@ -2,10 +2,7 @@
 
 #include <GfxRenderer.h>
 #include <I18n.h>
-#include <ScalableBuiltins.h>
 #include <Utf8.h>
-#include <ft2build.h>
-#include FT_FREETYPE_H
 
 #include <algorithm>
 #include <cmath>
@@ -24,133 +21,6 @@ constexpr int kHeaderH = 40;
 constexpr uint32_t kDotHalfMin = 10;
 constexpr uint32_t kDotFullMin = 40;
 constexpr uint32_t kBgCacheTag = 0x53554E33U;  // 'SUN3'
-
-// PSRAM cache for 11 large (~104px) serif bold characters: '0'-'9' and '%'
-struct BigGlyph {
-  uint8_t* mono = nullptr;  // 1bpp packed, row-aligned to pitch
-  int width = 0;
-  int height = 0;
-  int pitch = 0;
-  int left = 0;
-  int top = 0;  // relative to baseline (positive = above baseline)
-  int advance = 0;
-};
-
-class PsramBigDigitCache {
- public:
-  ~PsramBigDigitCache() { release(); }
-
-  void release() {
-    for (auto& g : glyphs_) {
-      home_launcher::freePsram(g.mono);
-      g = BigGlyph{};
-    }
-    ready_ = false;
-  }
-
-  bool ensureBuilt(const int pixelHeight) {
-    if (ready_ && pixelHeight_ == pixelHeight) return true;
-    release();
-    pixelHeight_ = pixelHeight;
-
-    size_t ttfLen = 0;
-    const uint8_t* ttfData = getBitterBoldTtfData(ttfLen);
-    if (!ttfData || ttfLen == 0) return false;
-
-    FT_Library lib = nullptr;
-    FT_Face face = nullptr;
-    if (FT_Init_FreeType(&lib) != 0) return false;
-    if (FT_New_Memory_Face(lib, ttfData, static_cast<FT_Long>(ttfLen), 0, &face) != 0) {
-      FT_Done_FreeType(lib);
-      return false;
-    }
-    FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(pixelHeight));
-
-    static constexpr char kChars[11] = {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '%'};
-    for (int i = 0; i < 11; ++i) {
-      if (FT_Load_Char(face, static_cast<FT_ULong>(kChars[i]), FT_LOAD_RENDER | FT_LOAD_TARGET_MONO) != 0) {
-        FT_Done_Face(face);
-        FT_Done_FreeType(lib);
-        return false;
-      }
-      const FT_GlyphSlot slot = face->glyph;
-      const FT_Bitmap& bm = slot->bitmap;
-      BigGlyph& g = glyphs_[i];
-      g.width = static_cast<int>(bm.width);
-      g.height = static_cast<int>(bm.rows);
-      g.pitch = std::abs(bm.pitch);
-      g.left = slot->bitmap_left;
-      g.top = slot->bitmap_top;
-      g.advance = static_cast<int>(slot->advance.x >> 6);
-      if (g.width > 0 && g.height > 0 && g.pitch > 0) {
-        const size_t bytes = static_cast<size_t>(g.pitch) * static_cast<size_t>(g.height);
-        g.mono = static_cast<uint8_t*>(home_launcher::allocPsram(bytes));
-        if (!g.mono) {
-          FT_Done_Face(face);
-          FT_Done_FreeType(lib);
-          return false;
-        }
-        for (int r = 0; r < g.height; ++r) {
-          const uint8_t* srcRow = (bm.pitch >= 0) ? (bm.buffer + r * bm.pitch)
-                                                  : (bm.buffer + (g.height - 1 - r) * (-bm.pitch));
-          std::memcpy(g.mono + r * g.pitch, srcRow, static_cast<size_t>(g.pitch));
-        }
-      }
-    }
-
-    FT_Done_Face(face);
-    FT_Done_FreeType(lib);
-    ready_ = true;
-    return true;
-  }
-
-  int measureWidth(const char* text, const int letterSpacing) const {
-    if (!ready_ || !text) return 0;
-    int w = 0;
-    for (const char* p = text; *p; ++p) {
-      const int idx = indexFor(*p);
-      if (idx < 0) continue;
-      w += glyphs_[idx].advance;
-      if (*(p + 1)) w += letterSpacing;
-    }
-    return std::max(0, w);
-  }
-
-  void draw(const GfxRenderer& renderer, int x, const int baselineY, const char* text, const int letterSpacing) const {
-    if (!ready_ || !text) return;
-    for (const char* p = text; *p; ++p) {
-      const int idx = indexFor(*p);
-      if (idx < 0) continue;
-      const BigGlyph& g = glyphs_[idx];
-      if (g.mono) {
-        const int gx0 = x + g.left;
-        const int gy0 = baselineY - g.top;
-        for (int r = 0; r < g.height; ++r) {
-          const uint8_t* row = g.mono + r * g.pitch;
-          for (int c = 0; c < g.width; ++c) {
-            if (row[c >> 3] & (0x80 >> (c & 7))) {
-              renderer.drawPixel(gx0 + c, gy0 + r, true);
-            }
-          }
-        }
-      }
-      x += g.advance + letterSpacing;
-    }
-  }
-
- private:
-  static int indexFor(const char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c == '%') return 10;
-    return -1;
-  }
-
-  BigGlyph glyphs_[11];
-  int pixelHeight_ = 0;
-  bool ready_ = false;
-};
-
-PsramBigDigitCache gBigDigitCache;
 
 void drawLetterSpacedText(const GfxRenderer& renderer, const int fontId, int x, const int y, const char* text,
                           const int spacingPx, const bool black,
@@ -333,22 +203,17 @@ void HomeSunLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunch
     renderer.drawText(SMALL_FONT_ID, coverX + 12, coverY + coverH - 28, tr(STR_CARD_COVER_PLACEHOLDER), true);
   }
 
-  // Left: Large % (~84px serif bold, -3px tracking)
+  // Left: Large % in Playpen Sans Bold
   const int pct = static_cast<int>(std::lround(data.progressPercent));
   char pctBuf[12];
   std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", pct);
 
   int curY = coverY;
-  if (gBigDigitCache.ensureBuilt(84)) {
-    const int baselineY = curY + 68;
-    gBigDigitCache.draw(renderer, leftX, baselineY, pctBuf, -3);
-    curY = baselineY + 10;
-  } else {
-    ensureScalableBuiltinSize(const_cast<GfxRenderer&>(renderer), 1, 44);
-    const int bigFallback = scalableBuiltinReaderFontId(1, 44);
-    renderer.drawText(bigFallback, leftX, curY, pctBuf, true, EpdFontFamily::BOLD);
-    curY += renderer.getLineHeight(bigFallback) + 4;
-  }
+  const int pctFont = renderer.getTextWidth(PLAYPEN_56_FONT_ID, pctBuf, EpdFontFamily::BOLD) > leftW
+                          ? PLAYPEN_22_FONT_ID
+                          : PLAYPEN_56_FONT_ID;
+  renderer.drawText(pctFont, leftX, curY, pctBuf, true, EpdFontFamily::BOLD);
+  curY += renderer.getLineHeight(pctFont) + 6;
 
   // Page label "Trang a / b" or "Page a / b"
   char pageBuf[32];
@@ -410,20 +275,24 @@ void HomeSunLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunch
   // 4. Two stats boxes side by side
   const int statsTopY = data.contentRect.y + 396;
   const int midX = data.contentRect.x + W / 2;
-  ensureScalableBuiltinSize(const_cast<GfxRenderer&>(renderer), 1, 22);
-  const int bigStatFont = scalableBuiltinReaderFontId(1, 22);
+  const int statMaxW = std::max(1, (W / 2) - kPadX - 18);
 
   renderer.drawText(SMALL_FONT_ID, leftX, statsTopY + 14, tr(STR_CARD_TODAY), true);
   char todayBuf[24];
-  std::snprintf(todayBuf, sizeof(todayBuf), tr(STR_CARD_MINUTES_FMT), static_cast<unsigned long>(data.todayMinutes));
-  renderer.drawText(bigStatFont, leftX, statsTopY + 38, todayBuf, true, EpdFontFamily::BOLD);
+  ThemeHomeHelpers::formatCompactDuration(data.todayMinutes * 60u, todayBuf, sizeof(todayBuf));
+  const int todayFont =
+      renderer.getTextWidth(PLAYPEN_22_FONT_ID, todayBuf, EpdFontFamily::BOLD) > statMaxW ? PLAYPEN_12_FONT_ID
+                                                                                         : PLAYPEN_22_FONT_ID;
+  renderer.drawText(todayFont, leftX, statsTopY + 38, todayBuf, true, EpdFontFamily::BOLD);
 
   const int rightStatX = midX + 18;
   renderer.drawText(SMALL_FONT_ID, rightStatX, statsTopY + 14, tr(STR_SUN_LAST_7_DAYS), true);
   char weekBuf[24];
-  std::snprintf(weekBuf, sizeof(weekBuf), tr(STR_CARD_MINUTES_FMT),
-                static_cast<unsigned long>(data.last7DaysTotalMinutes));
-  renderer.drawText(bigStatFont, rightStatX, statsTopY + 38, weekBuf, true, EpdFontFamily::BOLD);
+  ThemeHomeHelpers::formatCompactDuration(data.last7DaysTotalMinutes * 60u, weekBuf, sizeof(weekBuf));
+  const int weekFont =
+      renderer.getTextWidth(PLAYPEN_22_FONT_ID, weekBuf, EpdFontFamily::BOLD) > statMaxW ? PLAYPEN_12_FONT_ID
+                                                                                        : PLAYPEN_22_FONT_ID;
+  renderer.drawText(weekFont, rightStatX, statsTopY + 38, weekBuf, true, EpdFontFamily::BOLD);
 
   // 5. Row of 7 circles (<10: empty, 10..39: half, >=40: full; today i==6 has double ring)
   const int circlesY = data.contentRect.y + 544;
