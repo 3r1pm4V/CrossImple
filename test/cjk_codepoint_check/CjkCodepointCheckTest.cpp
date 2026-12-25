@@ -19,3 +19,25 @@ TEST(CjkCodepointCheck, CjkAndFullwidthCodepointsReturnTrue) {
   EXPECT_TRUE(ThemeTextHelpers::containsCjk("Title \xE3\x81\x82"));                            // Hiragana あ
   EXPECT_TRUE(ThemeTextHelpers::containsCjk("\xEF\xBC\x81"));                                    // Fullwidth ！ U+FF01
 }
+
+TEST(StripParentheticals, StripsAsciiAndCjkBrackets) {
+  char out[64];
+  ThemeTextHelpers::stripParentheticals("T\xC3\xA2n Xuy\xC3\xAAn (Shinkawa) \xE3\x80\x90\xE6\x97\xA5\xE3\x80\x91", out,
+                                          sizeof(out));
+  EXPECT_STREQ(out, "T\xC3\xA2n Xuy\xC3\xAAn");
+}
+
+TEST(StripParentheticals, NeverSplitsMultiByteUtf8AtBufferLimit) {
+  // Repeat 3-byte UTF-8 character "ậ" (E1 BA AD) so raw byte truncation at 10 would split mid-sequence.
+  std::string src;
+  for (int i = 0; i < 10; ++i) {
+    src += "\xE1\xBA\xAD";  // 3 bytes each -> 30 bytes total
+  }
+  char out[10];  // Room for 9 payload bytes + NUL -> exact 3 codepoints (9 bytes).
+  ThemeTextHelpers::stripParentheticals(src.c_str(), out, sizeof(out));
+  EXPECT_EQ(std::string(out), "\xE1\xBA\xAD\xE1\xBA\xAD\xE1\xBA\xAD");
+
+  char outOdd[11];  // Room for 10 payload bytes + NUL -> still 3 codepoints (9 bytes), not 10!
+  ThemeTextHelpers::stripParentheticals(src.c_str(), outOdd, sizeof(outOdd));
+  EXPECT_EQ(std::string(outOdd), "\xE1\xBA\xAD\xE1\xBA\xAD\xE1\xBA\xAD");
+}

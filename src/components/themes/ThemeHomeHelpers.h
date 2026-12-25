@@ -25,6 +25,7 @@
 namespace ThemeHomeHelpers {
 
 using ThemeTextHelpers::containsCjk;
+using ThemeTextHelpers::stripParentheticals;
 
 inline void formatCompactDuration(const uint32_t seconds, char* buf, const size_t len) {
   if (!buf || len == 0) return;
@@ -44,64 +45,6 @@ inline void formatCompactDuration(const uint32_t seconds, char* buf, const size_
   } else {
     snprintf(buf, len, "%luh %lum", static_cast<unsigned long>(hours), static_cast<unsigned long>(remainder));
   }
-}
-
-inline void stripParentheticals(const char* src, char* dst, const size_t dstLen) {
-  if (!dst || dstLen == 0) return;
-  dst[0] = '\0';
-  if (!src) return;
-  size_t out = 0;
-  int parenDepth = 0;
-  int bracketDepth = 0;
-  for (size_t i = 0; src[i] != '\0' && out + 1 < dstLen;) {
-    const unsigned char c = static_cast<unsigned char>(src[i]);
-    if (c == '(' || c == '[') {
-      if (c == '(') ++parenDepth;
-      if (c == '[') ++bracketDepth;
-      ++i;
-      continue;
-    }
-    if (c == ')' && parenDepth > 0) {
-      --parenDepth;
-      ++i;
-      continue;
-    }
-    if (c == ']' && bracketDepth > 0) {
-      --bracketDepth;
-      ++i;
-      continue;
-    }
-    if (c == 0xEF && static_cast<unsigned char>(src[i + 1]) == 0xBC &&
-        (static_cast<unsigned char>(src[i + 2]) == 0x88 || static_cast<unsigned char>(src[i + 2]) == 0x89)) {
-      if (static_cast<unsigned char>(src[i + 2]) == 0x88) {
-        ++parenDepth;
-      } else if (parenDepth > 0) {
-        --parenDepth;
-      }
-      i += 3;
-      continue;
-    }
-    if (c == 0xE3 && static_cast<unsigned char>(src[i + 1]) == 0x80 &&
-        (static_cast<unsigned char>(src[i + 2]) == 0x90 || static_cast<unsigned char>(src[i + 2]) == 0x91)) {
-      if (static_cast<unsigned char>(src[i + 2]) == 0x90) {
-        ++bracketDepth;
-      } else if (bracketDepth > 0) {
-        --bracketDepth;
-      }
-      i += 3;
-      continue;
-    }
-    if (parenDepth == 0 && bracketDepth == 0) {
-      if (c == ' ' && (out == 0 || dst[out - 1] == ' ')) {
-        ++i;
-        continue;
-      }
-      dst[out++] = src[i];
-    }
-    ++i;
-  }
-  while (out > 0 && dst[out - 1] == ' ') --out;
-  dst[out] = '\0';
 }
 
 inline int drawBookTitleAndAuthor(const GfxRenderer& renderer, const int x, const int y, const int maxW,
@@ -182,14 +125,14 @@ inline bool drawCoverWithSketchBorder(const GfxRenderer& renderer, const Rect& c
       0U;
 #endif
   if (!exists) {
-    LOG_INF("COVER", "Cover missing: path='%s' req=%dx%d freeHeap=%u", coverBmpPath.c_str(), coverRect.width,
+    LOG_DBG("COVER", "Cover missing: path='%s' req=%dx%d freeHeap=%u", coverBmpPath.c_str(), coverRect.width,
             coverRect.height, freeHeap);
     return false;
   }
 
   FsFile file;
   if (!Storage.openFileForRead("HOME", coverBmpPath, file)) {
-    LOG_INF("COVER", "Cover open failed: path='%s' req=%dx%d freeHeap=%u", coverBmpPath.c_str(), coverRect.width,
+    LOG_DBG("COVER", "Cover open failed: path='%s' req=%dx%d freeHeap=%u", coverBmpPath.c_str(), coverRect.width,
             coverRect.height, freeHeap);
     return false;
   }
@@ -208,7 +151,7 @@ inline bool drawCoverWithSketchBorder(const GfxRenderer& renderer, const Rect& c
     SketchDraw::drawSketchRoundedRect(renderer, bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height,
                                       cornerRadius, 2, true, seed);
   } else {
-    LOG_INF("COVER", "Cover parse failed: path='%s' req=%dx%d freeHeap=%u", coverBmpPath.c_str(), coverRect.width,
+    LOG_DBG("COVER", "Cover parse failed: path='%s' req=%dx%d freeHeap=%u", coverBmpPath.c_str(), coverRect.width,
             coverRect.height, freeHeap);
   }
   file.close();

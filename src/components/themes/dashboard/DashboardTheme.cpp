@@ -154,7 +154,7 @@ bool drawBookCover(const GfxRenderer& renderer, const Rect& coverRect, const Rec
                                           kCoverCornerRadius, 2, true, 13);
         hasCover = true;
       } else {
-        LOG_INF("DASH", "Cover read parseErr: path='%s' req=%dx%d exists=1 freeHeap=%u", coverBmpPath.c_str(),
+        LOG_DBG("DASH", "Cover read parseErr: path='%s' req=%dx%d exists=1 freeHeap=%u", coverBmpPath.c_str(),
                 coverRect.width, coverRect.height, freeHeap);
       }
       file.close();
@@ -162,18 +162,18 @@ bool drawBookCover(const GfxRenderer& renderer, const Rect& coverRect, const Rec
         Storage.remove(coverBmpPath.c_str());
       }
     } else {
-      LOG_INF("DASH", "Cover read openErr: path='%s' req=%dx%d exists=1 freeHeap=%u", coverBmpPath.c_str(),
+      LOG_DBG("DASH", "Cover read openErr: path='%s' req=%dx%d exists=1 freeHeap=%u", coverBmpPath.c_str(),
               coverRect.width, coverRect.height, freeHeap);
     }
   } else {
-    LOG_INF("DASH", "Cover read missing: path='%s' req=%dx%d exists=0 freeHeap=%u", coverBmpPath.c_str(),
+    LOG_DBG("DASH", "Cover read missing: path='%s' req=%dx%d exists=0 freeHeap=%u", coverBmpPath.c_str(),
             coverRect.width, coverRect.height, freeHeap);
   }
 
   if (!hasCover) {
     drawMissingBookCover(renderer, coverRect, book);
   } else {
-    LOG_INF("DASH", "Cover read ok: path='%s' req=%dx%d exists=1 freeHeap=%u", coverBmpPath.c_str(), coverRect.width,
+    LOG_DBG("DASH", "Cover read ok: path='%s' req=%dx%d exists=1 freeHeap=%u", coverBmpPath.c_str(), coverRect.width,
             coverRect.height, freeHeap);
   }
   return hasCover;
@@ -566,65 +566,6 @@ void drawFooterStats(const GfxRenderer& renderer, const Rect& coverRect, const i
                             inverted);
 }
 
-void stripParentheticals(const char* src, char* dst, const size_t dstLen) {
-  if (!dst || dstLen == 0) return;
-  dst[0] = '\0';
-  if (!src) return;
-  size_t out = 0;
-  int parenDepth = 0;
-  int bracketDepth = 0;
-  for (size_t i = 0; src[i] != '\0' && out + 1 < dstLen;) {
-    const unsigned char c = static_cast<unsigned char>(src[i]);
-    if (c == '(' || c == '[') {
-      if (c == '(') ++parenDepth;
-      if (c == '[') ++bracketDepth;
-      ++i;
-      continue;
-    }
-    if (c == ')' && parenDepth > 0) {
-      --parenDepth;
-      ++i;
-      continue;
-    }
-    if (c == ']' && bracketDepth > 0) {
-      --bracketDepth;
-      ++i;
-      continue;
-    }
-    // Full-width CJK parentheses: （ U+FF08 (EF BC 88), ） U+FF09 (EF BC 89), 【 U+3010 (E3 80 90), 】 U+3011 (E3 80 91)
-    if (c == 0xEF && static_cast<unsigned char>(src[i + 1]) == 0xBC &&
-        (static_cast<unsigned char>(src[i + 2]) == 0x88 || static_cast<unsigned char>(src[i + 2]) == 0x89)) {
-      if (static_cast<unsigned char>(src[i + 2]) == 0x88) {
-        ++parenDepth;
-      } else if (parenDepth > 0) {
-        --parenDepth;
-      }
-      i += 3;
-      continue;
-    }
-    if (c == 0xE3 && static_cast<unsigned char>(src[i + 1]) == 0x80 &&
-        (static_cast<unsigned char>(src[i + 2]) == 0x90 || static_cast<unsigned char>(src[i + 2]) == 0x91)) {
-      if (static_cast<unsigned char>(src[i + 2]) == 0x90) {
-        ++bracketDepth;
-      } else if (bracketDepth > 0) {
-        --bracketDepth;
-      }
-      i += 3;
-      continue;
-    }
-    if (parenDepth == 0 && bracketDepth == 0) {
-      if (c == ' ' && (out == 0 || dst[out - 1] == ' ')) {
-        ++i;
-        continue;
-      }
-      dst[out++] = src[i];
-    }
-    ++i;
-  }
-  while (out > 0 && dst[out - 1] == ' ') --out;
-  dst[out] = '\0';
-}
-
 struct DashboardFooterLayout {
   int dividerY;
   int footerCenterY;
@@ -659,32 +600,9 @@ DashboardFooterLayout drawBookText(const GfxRenderer& renderer, const Rect& cove
   const int remaining = std::max(0, footerTop - coverBottom - contentH);
   const int topGap = std::max(6, remaining / 2);
 
-  int textY = coverBottom + topGap;
-  for (const auto& line : titleLines) {
-    renderer.drawText(titleFont, coverRect.x, textY, line.c_str(), black, EpdFontFamily::BOLD);
-    textY += titleLineH;
-  }
-
-  if (hasSub) {
-    char cleanSub[192];
-    const char* candidate = subtitle;
-    if (renderer.getTextWidth(subFont, subtitle, EpdFontFamily::REGULAR) > textW) {
-      stripParentheticals(subtitle, cleanSub, sizeof(cleanSub));
-      if (cleanSub[0] != '\0') {
-        candidate = cleanSub;
-      }
-    }
-    const std::string line = renderer.truncatedText(subFont, candidate, textW, EpdFontFamily::REGULAR);
-    const int subtitleY = textY + midGap;
-    const bool hasCjk = ThemeHomeHelpers::containsCjk(line.c_str());
-    renderer.drawText(subFont, coverRect.x, subtitleY, line.c_str(), black, EpdFontFamily::REGULAR);
-    if (hasCjk) {
-      renderer.drawText(subFont, coverRect.x + 1, subtitleY, line.c_str(), black, EpdFontFamily::REGULAR);
-    }
-    textY = subtitleY + subBlockH;
-  }
-
-  return DashboardFooterLayout{textY + kAuthorToDividerGap, footerCenterY};
+  const int endY = drawBookTitleAndAuthor(renderer, coverRect.x, coverBottom + topGap, textW, book, currentChapterTitle,
+                                          kBookTitleMaxLines, kTitleToAuthorGap, black, false);
+  return DashboardFooterLayout{endY + kAuthorToDividerGap, footerCenterY};
 }
 }  // namespace
 
