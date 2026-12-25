@@ -108,17 +108,6 @@ Rect fittedBitmapRect(const Bitmap& bitmap, const Rect& target) {
   return Rect{target.x + (target.width - drawnW) / 2, target.y + (target.height - drawnH) / 2, drawnW, drawnH};
 }
 
-std::string coverPathForRect(const RecentBook& book, const Rect& imageRect) {
-  if (book.coverBmpPath.empty()) return {};
-  if (FsHelpers::hasEpubExtension(book.path)) {
-    const std::string adaptivePath =
-        Epub(book.path, "/.crosspoint").getAdaptiveThumbBmpPath(imageRect.width, imageRect.height);
-    if (Storage.exists(adaptivePath.c_str())) {
-      return adaptivePath;
-    }
-  }
-  return UITheme::getCoverThumbPath(book.coverBmpPath, imageRect.width, imageRect.height);
-}
 
 std::string resolveWallpaperDirectory() {
   if (Storage.exists("/wallpaper")) return "/wallpaper";
@@ -345,11 +334,19 @@ void drawStatsCards(const GfxRenderer& renderer, const Rect& area, const GlobalR
 
   // Left card: Today's reading + Reading speed (WPM)
   constexpr int pad = 14;
+  const int leftMaxW = std::max(1, leftCard.width - pad * 2);
   char buf[48];
   renderer.drawText(PLAYPEN_10_FONT_ID, leftCard.x + pad, leftCard.y + 12, "Today's reading", true);
 
-  snprintf(buf, sizeof(buf), "%lum", static_cast<unsigned long>(snap.todayMinutes));
-  renderer.drawText(PLAYPEN_12_FONT_ID, leftCard.x + pad, leftCard.y + 40, buf, true, EpdFontFamily::BOLD);
+  if (snap.todayMinutes == 0) {
+    snprintf(buf, sizeof(buf), "0m");
+  } else {
+    ThemeHomeHelpers::formatCompactDuration(snap.todayMinutes * 60u, buf, sizeof(buf));
+  }
+  const int todayFont =
+      renderer.getTextWidth(PLAYPEN_12_FONT_ID, buf, EpdFontFamily::BOLD) > leftMaxW ? PLAYPEN_10_FONT_ID
+                                                                                    : PLAYPEN_12_FONT_ID;
+  renderer.drawText(todayFont, leftCard.x + pad, leftCard.y + 40, buf, true, EpdFontFamily::BOLD);
 
   renderer.drawText(PLAYPEN_10_FONT_ID, leftCard.x + pad, leftCard.y + 80, tr(STR_STATS_WORDS_PER_MIN), true);
 
@@ -359,7 +356,10 @@ void drawStatsCards(const GfxRenderer& renderer, const Rect& area, const GlobalR
   } else {
     snprintf(buf, sizeof(buf), "-- wpm");
   }
-  renderer.drawText(PLAYPEN_12_FONT_ID, leftCard.x + pad, leftCard.y + 108, buf, true, EpdFontFamily::BOLD);
+  const int wpmFont =
+      renderer.getTextWidth(PLAYPEN_12_FONT_ID, buf, EpdFontFamily::BOLD) > leftMaxW ? PLAYPEN_10_FONT_ID
+                                                                                    : PLAYPEN_12_FONT_ID;
+  renderer.drawText(wpmFont, leftCard.x + pad, leftCard.y + 108, buf, true, EpdFontFamily::BOLD);
 
   if (snap.streakDays > 0) {
     snprintf(buf, sizeof(buf), tr(STR_STATS_DAY_STREAK_FORMAT), static_cast<unsigned>(snap.streakDays));
@@ -369,12 +369,18 @@ void drawStatsCards(const GfxRenderer& renderer, const Rect& area, const GlobalR
   renderer.drawText(PLAYPEN_10_FONT_ID, leftCard.x + pad, leftCard.y + leftCard.height - 34, buf, true);
 
   // Right card: This week
+  const int rightMaxW = std::max(1, rightCard.width - pad * 2);
   renderer.drawText(PLAYPEN_10_FONT_ID, rightCard.x + pad, rightCard.y + 16, "This week", true);
 
-  snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(snap.weekMinutes));
-  const int numW = renderer.getTextWidth(PLAYPEN_12_FONT_ID, buf, EpdFontFamily::BOLD);
-  renderer.drawText(PLAYPEN_12_FONT_ID, rightCard.x + pad, rightCard.y + 52, buf, true, EpdFontFamily::BOLD);
-  renderer.drawText(PLAYPEN_10_FONT_ID, rightCard.x + pad + numW + 5, rightCard.y + 54, "m", true);
+  if (snap.weekMinutes == 0) {
+    snprintf(buf, sizeof(buf), "0m");
+  } else {
+    ThemeHomeHelpers::formatCompactDuration(snap.weekMinutes * 60u, buf, sizeof(buf));
+  }
+  const int weekFont =
+      renderer.getTextWidth(PLAYPEN_12_FONT_ID, buf, EpdFontFamily::BOLD) > rightMaxW ? PLAYPEN_10_FONT_ID
+                                                                                     : PLAYPEN_12_FONT_ID;
+  renderer.drawText(weekFont, rightCard.x + pad, rightCard.y + 52, buf, true, EpdFontFamily::BOLD);
 
   snprintf(buf, sizeof(buf), "Avg %lu min/day", static_cast<unsigned long>(snap.avgMinutesPerDay));
   renderer.drawText(SMALL_FONT_ID, rightCard.x + pad, rightCard.y + 96, buf, true);
@@ -415,24 +421,8 @@ void drawBookThumbnail(const GfxRenderer& renderer, const Rect& thumbRect, const
     return;
   }
   const RecentBook& book = recentBooks[0];
-  bool drewCover = false;
-  const std::string coverBmpPath = coverPathForRect(book, thumbRect);
-  if (!coverBmpPath.empty() && Storage.exists(coverBmpPath.c_str())) {
-    FsFile file;
-    if (Storage.openFileForRead("HOME", coverBmpPath, file)) {
-      Bitmap bitmap(file);
-      if (bitmap.parseHeaders() == BmpReaderError::Ok) {
-        const Rect bitmapRect = fittedBitmapRect(bitmap, thumbRect);
-        renderer.drawBitmap(bitmap, bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height);
-        renderer.maskRoundedRectOutsideCorners(bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height,
-                                               kCoverRadius, Color::White);
-        SketchDraw::drawSketchRoundedRect(renderer, bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height,
-                                          kCoverRadius, 2, true, 11);
-        drewCover = true;
-      }
-      file.close();
-    }
-  }
+  const bool drewCover =
+      ThemeHomeHelpers::drawCoverWithSketchBorder(renderer, thumbRect, book, kCoverRadius, Color::White, true, 11);
   if (!drewCover) {
     SketchDraw::drawSketchRoundedRect(renderer, thumbRect.x, thumbRect.y, thumbRect.width, thumbRect.height,
                                       kCoverRadius, 2, true, 13);
@@ -481,9 +471,11 @@ void drawContinueReadingOverlay(const GfxRenderer& renderer, const Rect& cardRec
   } else {
     snprintf(readBuf, sizeof(readBuf), "Read: %d%%", pct);
   }
+  const int readFont =
+      renderer.getTextWidth(PLAYPEN_10_FONT_ID, readBuf) > textW ? SMALL_FONT_ID : PLAYPEN_10_FONT_ID;
   const int barY = cardRect.y + cardRect.height - 22;
-  const int readY = barY - renderer.getLineHeight(PLAYPEN_10_FONT_ID) - 4;
-  renderer.drawText(PLAYPEN_10_FONT_ID, textX, readY, readBuf, true);
+  const int readY = barY - renderer.getLineHeight(readFont) - 4;
+  renderer.drawText(readFont, textX, readY, readBuf, true);
 
   SketchDraw::drawSketchProgressBar(renderer, textX, barY, textW, 8, static_cast<float>(pct) / 100.0f, true, 19);
 }
