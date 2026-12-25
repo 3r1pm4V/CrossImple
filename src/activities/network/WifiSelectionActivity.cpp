@@ -1317,8 +1317,10 @@ void WifiSelectionActivity::renderNetworkList(const Rect* screen, const ThemeMet
   const char* forgetLabel = hasSavedPassword ? tr(STR_FORGET_BUTTON) : "";
 
   const auto labels =
-      mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_CONNECT), forgetLabel, tr(STR_RETRY));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, useReaderButtonHints);
+      mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_CONNECT), forgetLabel, tr(STR_RETRY),
+                            DockAction::Back, DockAction::Connect,
+                            (forgetLabel && forgetLabel[0]) ? DockAction::Trash : DockAction::None, DockAction::Retry);
+  GUI.drawButtonHints(renderer, labels, useReaderButtonHints);
 }
 
 void WifiSelectionActivity::renderConnecting(const Rect* screen, const ThemeMetrics* metrics) const {
@@ -1331,8 +1333,9 @@ void WifiSelectionActivity::renderConnecting(const Rect* screen, const ThemeMetr
     UITheme::drawCenteredText(renderer, *screen, UI_10_FONT_ID, top,
                               autoConnecting ? tr(STR_FINDING_SAVED_WIFI) : tr(STR_SCANNING));
     if (autoConnecting) {
-      const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), tr(STR_SHOW_NETWORKS), "", "");
-      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, useReaderButtonHints);
+      const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), tr(STR_SHOW_NETWORKS), "", "", DockAction::Cancel,
+                                                DockAction::TextOnly, DockAction::None, DockAction::None);
+      GUI.drawButtonHints(renderer, labels, useReaderButtonHints);
     }
   } else {
     const int messageHeight = UITheme::drawCenteredWrappedText(
@@ -1343,14 +1346,16 @@ void WifiSelectionActivity::renderConnecting(const Rect* screen, const ThemeMetr
     UITheme::drawCenteredWrappedText(renderer, textArea, UI_10_FONT_ID, top - 40 + messageHeight + 12, ssidInfo.c_str(),
                                      3, true, EpdFontFamily::REGULAR, 4);
     if (autoConnecting) {
-      const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), tr(STR_SHOW_NETWORKS), "", "");
-      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, useReaderButtonHints);
+      const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), tr(STR_SHOW_NETWORKS), "", "", DockAction::Cancel,
+                                                DockAction::TextOnly, DockAction::None, DockAction::None);
+      GUI.drawButtonHints(renderer, labels, useReaderButtonHints);
     }
   }
 
   if (!autoConnecting) {
-    const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), "", "", "");
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, useReaderButtonHints);
+    const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), "", "", "", DockAction::Back,
+                                              DockAction::None, DockAction::None, DockAction::None);
+    GUI.drawButtonHints(renderer, labels, useReaderButtonHints);
   }
 }
 
@@ -1369,8 +1374,9 @@ void WifiSelectionActivity::renderConnected(const Rect* screen, const ThemeMetri
   UITheme::drawCenteredText(renderer, *screen, UI_10_FONT_ID, top + 40, ipInfo.c_str());
 
   // Use centralized button hints
-  const auto labels = mappedInput.mapLabels("", tr(STR_DONE), "", "");
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, useReaderButtonHints);
+  const auto labels = mappedInput.mapLabels("", tr(STR_DONE), "", "", DockAction::None, DockAction::Confirm,
+                                            DockAction::None, DockAction::None);
+  GUI.drawButtonHints(renderer, labels, useReaderButtonHints);
 }
 
 void WifiSelectionActivity::renderSavePrompt(const Rect* screen, const ThemeMetrics* metrics) const {
@@ -1414,8 +1420,9 @@ void WifiSelectionActivity::renderSavePrompt(const Rect* screen, const ThemeMetr
   }
 
   // Use centralized button hints
-  const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, useReaderButtonHints);
+  const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT),
+                                            DockAction::Cancel, DockAction::Confirm, DockAction::Left, DockAction::Right);
+  GUI.drawButtonHints(renderer, labels, useReaderButtonHints);
 }
 
 void WifiSelectionActivity::renderConnectionFailed(const Rect* screen, const ThemeMetrics* metrics) const {
@@ -1432,8 +1439,9 @@ void WifiSelectionActivity::renderConnectionFailed(const Rect* screen, const The
                                    connectionError.c_str(), 3, true, EpdFontFamily::REGULAR, 4);
 
   // Use centralized button hints
-  const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_DONE), "", "");
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, useReaderButtonHints);
+  const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_DONE), "", "",
+                                            DockAction::Back, DockAction::Confirm, DockAction::None, DockAction::None);
+  GUI.drawButtonHints(renderer, labels, useReaderButtonHints);
 }
 
 void WifiSelectionActivity::renderForgetPrompt(const Rect* screen, const ThemeMetrics* metrics) const {
@@ -1457,8 +1465,9 @@ void WifiSelectionActivity::renderForgetPrompt(const Rect* screen, const ThemeMe
 
   // Use centralized button hints
   const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT), tr(STR_DIR_LEFT),
-                                            tr(STR_DIR_RIGHT));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, useReaderButtonHints);
+                                            tr(STR_DIR_RIGHT), DockAction::Back, DockAction::Confirm, DockAction::Left,
+                                            DockAction::Right);
+  GUI.drawButtonHints(renderer, labels, useReaderButtonHints);
 }
 
 void WifiSelectionActivity::onComplete(const bool connected) {

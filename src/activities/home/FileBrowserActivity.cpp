@@ -1663,8 +1663,12 @@ void FileBrowserActivity::render(RenderLock&&) {
   const char* confirmLabel = visibleEntries == 0 ? "" : (selectingFirmwareFile ? tr(STR_SELECT) : tr(STR_OPEN));
   const auto labels = mappedInput.mapLabels(
       backLabel, confirmLabel, visibleEntries == 0 || mode == Mode::PickDirectory ? "" : tr(STR_DIR_UP),
-      mode == Mode::PickDirectory ? tr(STR_SELECT) : (visibleEntries == 0 ? "" : tr(STR_DIR_DOWN)));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+      mode == Mode::PickDirectory ? tr(STR_SELECT) : (visibleEntries == 0 ? "" : tr(STR_DIR_DOWN)),
+      (basepath == "/" && mode == Mode::Books) ? DockAction::Home : DockAction::Back,
+      visibleEntries == 0 ? DockAction::None : (mode == Mode::PickDirectory ? DockAction::Confirm : DockAction::Play),
+      visibleEntries == 0 || mode == Mode::PickDirectory ? DockAction::None : DockAction::Up,
+      mode == Mode::PickDirectory ? DockAction::Confirm : (visibleEntries == 0 ? DockAction::None : DockAction::Down));
+  GUI.drawButtonHints(renderer, labels);
 
   if (!mappedInput.hasTouch() && mode == Mode::Books && basepath == "/") {
     const int pathLineHeight = renderer.getLineHeight(SMALL_FONT_ID);

@@ -624,8 +624,9 @@ void CrossPointWebServerActivity::renderServerRunning() const {
     renderer.drawCenteredText(SMALL_FONT_ID, startY, hostnameUrl.c_str(), true);
   }
 
-  const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_EXIT)), "", "", "");
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_EXIT)), "", "", "", DockAction::Back,
+                                            DockAction::None, DockAction::None, DockAction::None);
+  GUI.drawButtonHints(renderer, labels);
 }
 
 void CrossPointWebServerActivity::renderWifiIndicator(int subHeaderTop) const {

@@ -1,3 +1,90 @@
+## [v0.81] - 2026-12-25
+
+### Dashboard Time Left Consistency Fix
+- Updated `estimatedTimeLeft()` in `DashboardTheme.cpp` and `DashboardNoelTheme.cpp` (reviewed with OpenCode) to compute directly from `totalReadingSeconds` and current `progressPercent` first (`totalReadingSeconds * (1 - progress) / progress`), only falling back to cached `estimatedTimeLeftSeconds` when current inputs are unavailable.
+
+## [v0.80] - 2026-12-25
+
+### Hand-Drawn & Playpen Sans Rollout Across All Themes (Step 2)
+- Extracted shared `ThemeHomeHelpers.h` (`formatCompactDuration`, `stripParentheticals`, `drawBookTitleAndAuthor`, `drawCoverWithSketchBorder`) to eliminate copy-paste across themes.
+- Applied `SketchDraw`, `Playpen Sans`, and `"2h 40m"` duration formatting to **Afternoon Sun**, **Library Card**, **Editorial**, **Minimal**, **Desktop**, **Lyra** (and variants), **RoundedRaff**, and **Classic** (`BaseTheme`), preserving each theme's unique layout and backgrounds.
+- Fixed `LyraTheme` to only cache `coverBuffer` when a real cover is rendered.
+
+## [v0.79] - 2026-12-25
+
+### Dashboard Layout (`300×450`) & Cover Cache Reliability
+- **Layout (Part A)**: Scaled Dashboard cover to `300×450` (2:3 ratio) with `125 px` right stats column, anchored streak row `16 px` above Dock, and evenly distributed remaining vertical space across cover, title, author, and divider.
+- **Cover Cache (Part B)**:
+  - Added atomic `.tmp` + `rename` writes in `Epub::generateThumbBmpInternal` for JPG/PNG cover BMPs.
+  - Prevented `DashboardTheme::drawRecentBookCover` from caching the missing-cover placeholder in RAM `coverBuffer`.
+  - Enabled retry on next Home entry (`HomeActivity::onEnter`) when `!coverRendered`, plus detailed `LOG_INF` diagnostics (path, requested `w×h`, `exists`, `freeHeap`).
+
+## [v0.78] - 2026-12-25
+
+### Dashboard Layout, Stats Column & Kanji MiniCache Fix
+- **Kanji Fix (`FilenameFontSystem.cpp`)**: Fixed `miniCache_.fontData.is2Bit = true` to match `HalScalableFont`'s 2-bit packed glyph bitmaps (previously hardcoded `false`, causing 2-bit Kanji bitmaps to be decoded as 1-bit).
+- **Dashboard Stats Column (`DashboardTheme.h/.cpp`)**: Reduced cover from `296×444` to `276×414` (2:3 ratio) and widened stats column from `105` to `125 px` (`140 px` on X3); stepped down font size (`PLAYPEN_12` → `PLAYPEN_10` → `SMALL_FONT`) instead of `"..."` truncation for large values like `"128h 59m"` / `"2h 40m"` / `"Dec 16"` / `"Est. Finish"`.
+- **Single-Line Author & Dynamic Footer**: Enforced 1-line author subtitle with parenthetical stripping (`(...)`, `（...）`, `[...]`) and UTF-8 `"..."` truncation; positioned `SketchDraw` divider and streak row dynamically below actual title+author height with `>= 8 px` clearance above Dock.
+
+## [v0.77] - 2026-12-25
+
+### Dashboard Hand-Drawn Polish & Playpen Sans (Stages 1–5)
+- **Stage 1 (`DashboardTheme` & `DockStyle`)**: Removed dotted dividers from Dock frame, unified time formatting to `"2h 40m"`, added diagnostic logging for `TimeLeft` inputs and missing covers, and thickened Japanese Kanji author subtitles (+1 px bold pass on 1-bit CJK fallback).
+- **Stage 4 (`SketchDraw`)**: Tuned wave period to `70 px` (60–80 px range) with `2 px` stroke and deterministic `±1 px` wobble; added `SketchDraw` footer divider in `DashboardTheme`.
+- **Stage 5 (`Playpen Sans`)**: Added OFL-licensed `Playpen Sans` (`assets/fonts/playpen_sans/` + `OFL.txt`), generated Latin+Vietnamese+punctuation `EpdFont` headers (`playpen_10_*`, `playpen_12_*` via `fontconvert.py`), registered `PLAYPEN_10_FONT_ID` / `PLAYPEN_12_FONT_ID` with CJK fallback in `FilenameFontSystem`, and wired them into `DashboardTheme` with overflow truncation.
+
+## [v0.76] - 2026-12-25
+
+### SketchDraw Module & Dashboard Sketch Prototype
+- Embedded approved Stage 1 Dock icons (`dock_play_32 = 9675176`, `dock_home_32 = 9675158`, etc.) in `dockIcons.h`.
+- Added deterministic zero-heap `SketchDraw.h` primitives (`drawSketchLine`, `drawSketchRoundedRect`, `fillSketchRoundedRect`, `drawSketchProgressBar`, `drawSketchCircle`, `drawSketchSelection`).
+- Applied `SketchDraw` to `DockStyle.h` and `DashboardTheme` (Stage 3 pilot) for visual verification.
+
+## [v0.75] - 2026-12-25
+
+### Dock Icon Set & Visual Polish
+- Added custom bold hand-crafted 32×32 `dockIcons.h` (`dock_back_32`, `dock_up_32`, `dock_down_32`, `dock_left_32`, `dock_right_32`, `dock_confirm_32`, `dock_cancel_32`, `dock_play_32`, `dock_book_32`, `dock_menu_32`, `dock_settings_32`, `dock_download_32`, `dock_retry_32`) shared across Home and all sub-screen Docks.
+- Updated `DockStyle` frame to a 2 px border with subtle 22 px dotted vertical slot dividers and 5 px inner selection padding to harmonize with the bolder icon strokes.
+
+## [v0.74] - 2026-12-25
+
+### Dock Icons Portrait Orientation & Sub-screen Coverage
+- Fixed 32×32 Lucide icons in `BaseTheme::drawButtonHintsDock` (`icon_back_32`, `icon_home_32`, `icon_arrow_up_32`, `icon_arrow_down_32`, `icon_arrows_left_32`, `icon_arrows_right_32`, `icon_wifi_32`) to render via `freeink::ui::GfxRendererTarget::bitmap` (`Mask1` row-major Portrait orientation) instead of `GfxRenderer::drawIcon` (which applied a 90° landscape-to-portrait swap).
+- Passed explicit `DockAction` enums across `OptionPopup` and remaining Settings, Library, OPDS, Network, and Utility sub-screens so standard actions render as icons instead of text fallbacks.
+
+## [v0.73] - 2026-12-25
+
+### Dock UI & Layout Unification
+- Extended unified bottom Dock (`DockStyle.h`, 54 px height, `68 + bottomInset` reserve) across **all** themes (`Classic`, `RoundedRaff`, `Lyra`, `Lyra 3 Covers`, `Lyra Carousel`, `Cover Grid`, `Dashboard`, `Desktop`) so sub-screens and Home match `Afternoon Sun` / `Minimal` / `Editorial`.
+- Added `DockAction` icon mappings in `HomeActivity`.
+
+## [v0.72] - 2026-12-25
+
+### Dock UI & Layout Unification
+- Unified bottom Dock geometry across Home and sub-screens (`DockStyle.h`: height 54, bottom pad 14, side pad 16, corner radius 14, 1px border, 4 equal slots, 32x32 icons, selected slot radius 10) with `viewableInsets` support.
+- Added `DockAction` enum icon selection in `MappedInputManager` and `BaseTheme::drawButtonHintsDock` (no `tr()` label string comparisons), preserving button remapping, long-press, `TouchRegistry`, and `PortraitInverted`.
+- Restricted Dock rendering to Home-dock themes (`Minimal`, `Editorial`, `LibraryCard`, `AfternoonSun`); restored original 4-button hints on non-Dock themes (`Classic`, `RoundedRaff`, `Lyra`, `Dashboard`, `Desktop`).
+- Migrated direct `buttonHintsHeight` readers (`LibraryActivity`, `CatalogScreens`, `BleSettingsActivity`, `MetalioBtAudioActivity`, `MetalioTtsActivity`) to `UITheme::getButtonHintsReserve(renderer)` (`68 + bottomInset`).
+
+## [v0.71] - 2026-12-24
+
+### Giao diện (UI)
+- **Dùng bộ Icon Lucide 32×32 chính thức & đường nét mượt (`BaseTheme::drawButtonHintsDock`)**:
+  - Thay các icon tự vẽ răng cưa bằng bộ icon Lucide 32×32 có sẵn trong firmware (`icon_home_32`, `icon_back_32`, `icon_arrow_up_32`, `icon_arrow_down_32`, `icon_arrows_left_32`, `icon_arrows_right_32`, `icon_wifi_32`) và vẽ nét chéo mượt bằng `drawLine` cho `Confirm`, `Cancel`, `Download`, đạt độ sắc nét đồng bộ với thanh Dock màn hình Home.
+
+## [v0.70] - 2026-12-24
+
+### Giao diện (UI)
+- **Đồng bộ tỷ lệ Dock & Icon 32×32 nét đậm với màn hình Home (`BaseTheme::drawButtonHintsDock`)**:
+  - Tăng chiều cao Dock màn hình con lên `44px` với khoảng thở đáy `4px`, và phóng to toàn bộ icon từ `24×24` (nét 2px) lên **`32×32` (nét 3px)** đồng bộ hoàn toàn với độ đậm và tỷ lệ icon trên thanh Dock màn hình Home.
+
+## [v0.69] - 2026-12-24
+
+### Giao diện (UI)
+- **Thanh Dock kèm Icon đồng bộ cho toàn bộ màn hình con (`BaseTheme::drawButtonHintsDock`)**:
+  - Hợp nhất cụm 4 nút đáy màn hình ở tất cả các theme (`BaseTheme`, `MinimalTheme`, `LyraTheme`, `RoundedRaffTheme`) thành 1 thanh Dock bo tròn nguyên khối đồng bộ với màn hình Home.
+  - Tự động nhận diện chức năng (`Back`, `Home`, `Cancel`, `Select/Done/Save/Confirm`, `Read/Open`, `Up`, `Down`, `Left/Prev`, `Right/Next`, `+`, `-`, `Delete/Clear`, `Download/Update`, `Retry`, `Connect`) để vẽ icon vector 24×24 sắc nét; các nhãn đặc thù khác tự động hiển thị chữ căn giữa gọn gàng.
+
 ## [v0.68] - 2026-12-24
 
 ### Đã tối ưu (Optimized)

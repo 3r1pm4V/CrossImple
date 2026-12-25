@@ -17,7 +17,7 @@ void catalogScreenHeader(UiAppHost<24, 6>::Screen& screen, GfxRenderer& renderer
                          freeink::ui::GfxRendererTarget& target, const char* title, const fui::BitmapRef& trailingIcon,
                          const fui::ActionId trailingAction) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  screen.takeBottom(static_cast<int16_t>(metrics.buttonHintsHeight));
+  screen.takeBottom(static_cast<int16_t>(UITheme::getButtonHintsReserve(renderer)));
   if (input.hasTouchHardware()) {
     const Rect headerRect = TouchHeaderBackButton::headerRect(renderer, input);
     const auto layout = TouchHeaderBackButton::layout(headerRect);

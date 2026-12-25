@@ -6,7 +6,9 @@
 #include <string>
 #include <vector>
 
+#include "MappedInputManager.h"
 #include "components/OptionLabels.h"
+#include "components/themes/DockStyle.h"
 #include "fontIds.h"
 #include "util/ReaderStatusBarConfig.h"
 
@@ -14,15 +16,6 @@ class GfxRenderer;
 struct RecentBook;
 struct BookReadingStats;
 struct GlobalReadingStats;
-
-struct Rect {
-  int x;
-  int y;
-  int width;
-  int height;
-
-  explicit Rect(int x = 0, int y = 0, int width = 0, int height = 0) : x(x), y(y), width(width), height(height) {}
-};
 
 struct TabInfo {
   const char* label;
@@ -223,7 +216,7 @@ constexpr ThemeMetrics values = {.batteryWidth = StatusBarMetrics::batteryWidth,
                                  .homeRecentBooksCount = 1,
                                  .homeContinueReadingInMenu = false,
                                  .homeMenuTopOffset = 10,
-                                 .buttonHintsHeight = 40,
+                                 .buttonHintsHeight = DockStyle::kDockTotalReserve,
                                  .sideButtonHintsWidth = 30,
                                  .progressBarHeight = 16,
                                  .progressBarMarginTop = 1,
@@ -285,6 +278,10 @@ class BaseTheme {
   // background without drawing or registering a target.
   virtual void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                const char* btn4, bool allowInvertedText = false) const;
+  virtual void drawButtonHints(GfxRenderer& renderer, const MappedInputManager::Labels& labels,
+                               bool allowInvertedText = false) const;
+  void drawButtonHintsDock(GfxRenderer& renderer, const MappedInputManager::Labels& labels,
+                           bool allowInvertedText = false, int selectedSlot = -1) const;
   virtual void drawSideButtonHints(const GfxRenderer& renderer, const char* topBtn, const char* bottomBtn) const;
   virtual int getMenuRowHeight(const GfxRenderer& renderer) const;
   virtual int getListRowStep(bool hasSubtitle, int rowHeightScale = 1) const;

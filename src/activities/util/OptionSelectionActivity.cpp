@@ -186,7 +186,8 @@ void OptionSelectionActivity::render(RenderLock&&) {
   renderUiApp(app_, uiTarget_);
   uiReady_ = true;
   const auto labels =
-      mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, readerMode_);
+      mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN),
+                            DockAction::Back, DockAction::Confirm, DockAction::Up, DockAction::Down);
+  GUI.drawButtonHints(renderer, labels, readerMode_);
   renderer.displayBuffer();
 }

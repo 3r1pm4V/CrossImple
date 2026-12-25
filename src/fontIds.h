@@ -12,6 +12,8 @@
 #define UI_10_FONT_ID (-1313900173)
 #define UI_12_FONT_ID (1544960787)
 #define SMALL_FONT_ID (1406075677)
+#define PLAYPEN_10_FONT_ID (1347182896)
+#define PLAYPEN_12_FONT_ID (1347182897)
 
 // Font ID 0 is reserved as the "not found" sentinel.
 // Guard against any hash accidentally producing 0.
@@ -26,3 +28,5 @@ static_assert(BITTER_16_FONT_ID != 0, "Font ID collision with sentinel");
 static_assert(UI_10_FONT_ID != 0, "Font ID collision with sentinel");
 static_assert(UI_12_FONT_ID != 0, "Font ID collision with sentinel");
 static_assert(SMALL_FONT_ID != 0, "Font ID collision with sentinel");
+static_assert(PLAYPEN_10_FONT_ID != 0, "Font ID collision with sentinel");
+static_assert(PLAYPEN_12_FONT_ID != 0, "Font ID collision with sentinel");

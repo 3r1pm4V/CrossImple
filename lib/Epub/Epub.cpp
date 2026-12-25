@@ -1405,20 +1405,30 @@ bool Epub::generateCoverBmp(bool cropped, const GfxRenderer* renderer, const int
       return false;
     }
 
+    const std::string tmpBmpPath = coverBmpPath + ".tmp";
+    if (Storage.exists(tmpBmpPath.c_str())) {
+      Storage.remove(tmpBmpPath.c_str());
+    }
     FsFile coverBmp;
-    if (!Storage.openFileForWrite("EBP", coverBmpPath, coverBmp)) {
+    if (!Storage.openFileForWrite("EBP", tmpBmpPath, coverBmp)) {
       coverJpg.close();
       return false;
     }
     releaseReaderSdFontCachesBeforeCoverDecode(renderer, readerFontId, "cover JPG decode");
-    const bool success = JpegToBmpConverter::jpegFileToBmpStream(coverJpg, coverBmp, cropped, toneProfile, oneBit);
+    bool success = JpegToBmpConverter::jpegFileToBmpStream(coverJpg, coverBmp, cropped, toneProfile, oneBit);
     // Explicitly close() files before leaving the converter path.
     coverJpg.close();
     coverBmp.close();
 
+    if (success) {
+      if (Storage.exists(coverBmpPath.c_str())) {
+        Storage.remove(coverBmpPath.c_str());
+      }
+      success = Storage.rename(tmpBmpPath.c_str(), coverBmpPath.c_str());
+    }
     if (!success) {
       LOG_ERR("EBP", "Failed to generate BMP from cover image");
-      Storage.remove(coverBmpPath.c_str());
+      Storage.remove(tmpBmpPath.c_str());
     }
     return success;
   }
@@ -1434,20 +1444,30 @@ bool Epub::generateCoverBmp(bool cropped, const GfxRenderer* renderer, const int
       return false;
     }
 
+    const std::string tmpBmpPath = coverBmpPath + ".tmp";
+    if (Storage.exists(tmpBmpPath.c_str())) {
+      Storage.remove(tmpBmpPath.c_str());
+    }
     FsFile coverBmp;
-    if (!Storage.openFileForWrite("EBP", coverBmpPath, coverBmp)) {
+    if (!Storage.openFileForWrite("EBP", tmpBmpPath, coverBmp)) {
       coverPng.close();
       return false;
     }
     releaseReaderSdFontCachesBeforeCoverDecode(renderer, readerFontId, "cover PNG decode");
-    const bool success = PngToBmpConverter::pngFileToBmpStream(coverPng, coverBmp, cropped, toneProfile, oneBit);
+    bool success = PngToBmpConverter::pngFileToBmpStream(coverPng, coverBmp, cropped, toneProfile, oneBit);
     // Explicitly close() files before leaving the converter path.
     coverPng.close();
     coverBmp.close();
 
+    if (success) {
+      if (Storage.exists(coverBmpPath.c_str())) {
+        Storage.remove(coverBmpPath.c_str());
+      }
+      success = Storage.rename(tmpBmpPath.c_str(), coverBmpPath.c_str());
+    }
     if (!success) {
       LOG_ERR("EBP", "Failed to generate BMP from PNG cover image");
-      Storage.remove(coverBmpPath.c_str());
+      Storage.remove(tmpBmpPath.c_str());
     }
     return success;
   }

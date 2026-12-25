@@ -4,12 +4,14 @@
 #include <Bitmap.h>
 #include <Epub.h>
 #include <FreeInkUIGfxRenderer.h>
+#include <FreeInkUIIcon.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <I18n.h>
+#include "components/icons/dockIcons.h"
 
 #include <algorithm>
 #include <cmath>
@@ -26,6 +28,8 @@
 #include "components/TouchRegistry.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
+#include "components/themes/SketchDraw.h"
+#include "components/themes/ThemeHomeHelpers.h"
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
 #include "components/icons/afternoon.h"
@@ -291,7 +295,7 @@ void drawProgressBlock(const GfxRenderer& renderer, const Rect& coverRect, const
 
   if (stats != nullptr && stats->totalReadingSeconds > 0) {
     char duration[32];
-    BookReadingStats::formatDuration(stats->totalReadingSeconds, duration, sizeof(duration));
+    ThemeHomeHelpers::formatCompactDuration(stats->totalReadingSeconds, duration, sizeof(duration));
     renderer.drawText(UI_10_FONT_ID, barX, durationY, duration, textBlack);
   }
 
@@ -640,76 +644,15 @@ Rect MinimalTheme::buttonMenuPanelRect(const GfxRenderer& renderer, const int bu
 
 void MinimalTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                    const char* btn4, const bool allowInvertedText) const {
-  if (!deviceUsesFrontButtonHints(gpio)) {
-    homeButtonHintSelection = -1;
-    return;
-  }
+  const MappedInputManager::Labels labels{btn1, btn2, btn3, btn4};
+  drawButtonHints(renderer, labels, allowInvertedText);
+}
 
-  const GfxRenderer::Orientation origOrientation = renderer.getOrientation();
-  const bool invertText = allowInvertedText && origOrientation == GfxRenderer::Orientation::PortraitInverted;
-  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
-
-  const int pageHeight = renderer.getScreenHeight();
-  const int screenWidth = renderer.getScreenWidth();
-#if FREEINK_DEVICE_METALIO_EINK4
-  constexpr int buttonWidth = 106;
-  constexpr int x4ButtonPositions[] = {16, 130, 244, 358};
-#else
-  constexpr int buttonWidth = 80;
-  constexpr int x4ButtonPositions[] = {58, 146, 254, 342};
-#endif
-  constexpr int smallButtonHeight = 15;
-  constexpr int buttonHeight = MinimalMetrics::values.buttonHintsHeight;
-  const int buttonY = MinimalMetrics::values.buttonHintsHeight + UITheme::getButtonHintsBottomInset(renderer);
-  constexpr int textYOffset = 7;
-  constexpr int x3ButtonPositions[] = {65, 157, 291, 383};
-  const int* buttonPositions = screenWidth > 500 ? x3ButtonPositions : x4ButtonPositions;
-  const char* labels[] = {btn1, btn2, btn3, btn4};
+void MinimalTheme::drawButtonHints(GfxRenderer& renderer, const MappedInputManager::Labels& labels,
+                                   const bool allowInvertedText) const {
   const int selectedIndex = homeButtonHintSelection;
   homeButtonHintSelection = -1;
-
-  for (int i = 0; i < 4; i++) {
-    const int x = UITheme::getHintSafeX(renderer, buttonPositions[i], buttonWidth);
-    const bool hasLabel = labels[i] != nullptr && labels[i][0] != '\0';
-    if (hasLabel) {
-#if FREEINK_DEVICE_METALIO_EINK4
-      const int hitLeft = (i == 0) ? 0 : (x - 4);
-      const int hitRight = (i == 3) ? screenWidth : (x + buttonWidth + 4);
-      const int hitTop = std::max(0, pageHeight - buttonY - 12);
-      const Rect hitRect{hitLeft, hitTop, hitRight - hitLeft, pageHeight - hitTop};
-#else
-      const Rect hitRect{x, pageHeight - buttonY, buttonWidth, buttonHeight};
-#endif
-      TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(renderer, hitRect, origOrientation), i,
-                                       TouchRegistry::Button);
-      const Color background = i == selectedIndex ? Color::LightGray : Color::White;
-      renderer.fillRoundedRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, kButtonCornerRadius, background);
-      renderer.drawRoundedRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, 1, kButtonCornerRadius, true, true,
-                               false, false, true);
-    } else if (labels[i] != nullptr) {
-      // Clear the previous full-sized hint before drawing the inactive marker.
-      renderer.fillRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, false);
-      const int smallButtonY = pageHeight - smallButtonHeight - UITheme::getButtonHintsBottomInset(renderer);
-      renderer.fillRoundedRect(x, smallButtonY, buttonWidth, smallButtonHeight, kButtonCornerRadius, Color::White);
-      renderer.drawRoundedRect(x, smallButtonY, buttonWidth, smallButtonHeight, 1, kButtonCornerRadius, true, true,
-                               false, false, true);
-    }
-  }
-
-  renderer.setOrientation(invertText ? GfxRenderer::Orientation::PortraitInverted : GfxRenderer::Orientation::Portrait);
-  const int textY =
-      invertText ? UITheme::getButtonHintsBottomInset(renderer) + textYOffset : pageHeight - buttonY + textYOffset;
-
-  for (int i = 0; i < 4; i++) {
-    if (labels[i] != nullptr && labels[i][0] != '\0') {
-      const int x = buttonPositions[invertText ? 3 - i : i];
-      const int textWidth = renderer.getTextWidth(SMALL_FONT_ID, labels[i]);
-      const int textX = UITheme::getHintSafeX(renderer, x + (buttonWidth - 1 - textWidth) / 2, textWidth);
-      renderer.drawText(SMALL_FONT_ID, textX, textY, labels[i]);
-    }
-  }
-
-  renderer.setOrientation(origOrientation);
+  drawButtonHintsDock(renderer, labels, allowInvertedText, selectedIndex);
 }
 
 namespace {
@@ -755,62 +698,55 @@ void drawDockSettingsGearIcon(const GfxRenderer& renderer, const int x, const in
 
 void MinimalTheme::drawHomeBottomDock(const GfxRenderer& renderer, const Rect& dockRect, const int selectedSlot,
                                       const bool hasRecentBook, const bool inverted, const bool registerTouch) {
-  const Color bgColor = inverted ? Color::Black : Color::White;
-  const Color fgColor = inverted ? Color::White : Color::Black;
   const bool fg = !inverted;
 
-  renderer.fillRoundedRect(dockRect.x, dockRect.y, dockRect.width, dockRect.height, 14, bgColor);
-  renderer.drawRoundedRect(dockRect.x, dockRect.y, dockRect.width, dockRect.height, 1, 14, fg);
+  DockStyle::drawDockFrame(renderer, dockRect, inverted);
 
-  const int slotW = dockRect.width / 4;
-  constexpr int kIconSize = 32;
   for (int slot = 0; slot < 4; ++slot) {
-    const int sx = dockRect.x + slot * slotW;
+    const Rect slotRect = DockStyle::dockSlotRect(dockRect, slot);
     const bool enabled = (slot != 3 || hasRecentBook);
     const bool selected = enabled && (selectedSlot == slot);
     if (selected) {
-      renderer.fillRoundedRect(sx + 8, dockRect.y + 5, slotW - 16, dockRect.height - 10, 10, fgColor);
+      DockStyle::drawDockSlotSelection(renderer, dockRect, slot, inverted);
     }
 
     const bool iconBlack = selected ? !fg : fg;
-    const int iconX = sx + (slotW - kIconSize) / 2;
-    const int iconY = dockRect.y + (dockRect.height - kIconSize) / 2;
+    const int iconX = slotRect.x + (slotRect.width - DockStyle::kDockIconSize) / 2;
+    const int iconY = slotRect.y + (slotRect.height - DockStyle::kDockIconSize) / 2;
+    freeink::ui::GfxRendererTarget uiTarget(renderer);
+    const auto drawHomeIcon = [&](const freeink::Icon& bmp) {
+      uiTarget.bitmap(freeink::ui::Rect{static_cast<int16_t>(iconX), static_cast<int16_t>(iconY), 32, 32},
+                      freeink::ui::bitmapFromIcon(bmp), freeink::ui::BitmapMode::Center,
+                      freeink::ui::Paint::solid(iconBlack ? freeink::ui::Color::Black : freeink::ui::Color::White));
+    };
 
     switch (slot) {
       case 0:
-        drawDockMenuHamburgerIcon(renderer, iconX, iconY, iconBlack);
+        drawHomeIcon(dock_menu_32);
         break;
       case 1:
-        drawDockBookIcon(renderer, iconX, iconY, iconBlack);
+        drawHomeIcon(dock_book_32);
         break;
       case 2:
-        drawDockSettingsGearIcon(renderer, iconX, iconY, iconBlack);
+        drawHomeIcon(dock_settings_32);
         break;
       case 3:
       default:
         if (hasRecentBook) {
-          drawDockReadPlayIcon(renderer, iconX, iconY, iconBlack);
+          drawHomeIcon(dock_play_32);
         }
         break;
     }
 
     if (registerTouch && gpio.hasTouch() && enabled) {
-      TouchRegistry::getInstance().add(Rect{sx, dockRect.y, slotW, dockRect.height}, slot, TouchRegistry::Button);
+      TouchRegistry::getInstance().add(slotRect, slot, TouchRegistry::Button);
     }
   }
 }
 
 void MinimalTheme::drawDefaultHomeBottomDock(const GfxRenderer& renderer, const int selectedSlot,
                                              const bool hasRecentBook) {
-  int safeTop = 0, safeRight = 0, safeBottom = 0, safeLeft = 0;
-  renderer.getOrientedViewableTRBL(&safeTop, &safeRight, &safeBottom, &safeLeft);
-  const int screenW = std::max(1, renderer.getScreenWidth() - safeLeft - safeRight);
-  const int screenH = std::max(1, renderer.getScreenHeight() - safeTop - safeBottom);
-  constexpr int kDockH = 48;
-  constexpr int kDockBottomPad = 6;
-  constexpr int kDockSidePad = 16;
-  const Rect dockRect{safeLeft + kDockSidePad, safeTop + screenH - kDockH - kDockBottomPad,
-                      std::max(120, screenW - kDockSidePad * 2), kDockH};
+  const Rect dockRect = DockStyle::computeStandardDockRect(renderer);
   drawHomeBottomDock(renderer, dockRect, selectedSlot, hasRecentBook, false, true);
 }
 
@@ -826,7 +762,8 @@ void MinimalTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const s
 
   const Rect coverRect = coverRectForScreen(renderer, rect);
   if (recentBooks.empty()) {
-    renderer.drawRoundedRect(coverRect.x, coverRect.y, coverRect.width, coverRect.height, 1, kCoverCornerRadius, true);
+    SketchDraw::drawSketchRoundedRect(renderer, coverRect.x, coverRect.y, coverRect.width, coverRect.height,
+                                      kCoverCornerRadius, 2, true, 5);
 
     const MinimalQuote& quote = kQuotes[selectedQuoteIndex()];
     constexpr int quotePadding = 18;

@@ -423,8 +423,9 @@ void KOReaderSettingsActivity::render(RenderLock&&) {
   uiReady = true;
 
   const auto labels =
-      mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+      mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN),
+                            DockAction::Back, DockAction::Confirm, DockAction::Up, DockAction::Down);
+  GUI.drawButtonHints(renderer, labels);
 
   if (optionPopup.processRender(renderer, mappedInput)) return;
   renderer.displayBuffer();

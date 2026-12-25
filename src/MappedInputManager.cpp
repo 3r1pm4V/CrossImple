@@ -15,6 +15,7 @@
 #include "components/TouchRegistry.h"
 #endif
 #include "components/UITheme.h"
+#include "components/themes/DockStyle.h"
 #ifdef SIMULATOR
 #include "simulator/SimulatorHomeKeyInput.h"
 #endif
@@ -1244,6 +1245,26 @@ MappedInputManager::Labels MappedInputManager::mapLabels(const Label back, const
 
   return {labelForHardware(HalGPIO::BTN_BACK), labelForHardware(HalGPIO::BTN_CONFIRM),
           labelForHardware(HalGPIO::BTN_LEFT), labelForHardware(HalGPIO::BTN_RIGHT)};
+}
+
+MappedInputManager::Labels MappedInputManager::mapLabels(const Label back, const Label confirm, const Label previous,
+                                                         const Label next, const DockAction backAction,
+                                                         const DockAction confirmAction, const DockAction previousAction,
+                                                         const DockAction nextAction) const {
+  Labels out = mapLabels(back, confirm, previous, next);
+  const auto actionForHardware = [&](const uint8_t hardwareBtn, const char* mappedLabel) -> DockAction {
+    if (mappedLabel == nullptr || mappedLabel[0] == '\0') return DockAction::None;
+    if (SETTINGS.frontButtonBack == hardwareBtn) return backAction;
+    if (SETTINGS.frontButtonConfirm == hardwareBtn) return confirmAction;
+    if (SETTINGS.frontButtonLeft == hardwareBtn) return previousAction;
+    if (SETTINGS.frontButtonRight == hardwareBtn) return nextAction;
+    return DockAction::None;
+  };
+  out.action1 = actionForHardware(HalGPIO::BTN_BACK, out.btn1);
+  out.action2 = actionForHardware(HalGPIO::BTN_CONFIRM, out.btn2);
+  out.action3 = actionForHardware(HalGPIO::BTN_LEFT, out.btn3);
+  out.action4 = actionForHardware(HalGPIO::BTN_RIGHT, out.btn4);
+  return out;
 }
 
 int MappedInputManager::getPressedFrontButton() const {

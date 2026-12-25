@@ -139,7 +139,10 @@ void DetailsActivity::render(RenderLock&&) {
   const char* labels[] = {spec.actionLabel.c_str()};
   TouchActionButtons::draw(renderer, actions, labels, 0, -1, UI_10_FONT_ID);
   const auto hints =
-      mappedInput.mapLabels(tr(STR_BACK), spec.actionLabel.c_str(), tr(STR_PREV_PAGE), tr(STR_NEXT_PAGE));
-  GUI.drawButtonHints(renderer, hints.btn1, hints.btn2, hints.btn3, hints.btn4);
+      mappedInput.mapLabels(tr(STR_BACK), spec.actionLabel.c_str(), tr(STR_PREV_PAGE), tr(STR_NEXT_PAGE),
+                            DockAction::Back,
+                            spec.actionLabel.empty() ? DockAction::None : DockAction::Confirm, DockAction::Left,
+                            DockAction::Right);
+  GUI.drawButtonHints(renderer, hints);
   renderer.displayBuffer();
 }

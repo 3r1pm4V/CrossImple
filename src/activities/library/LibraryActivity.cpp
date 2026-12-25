@@ -1303,10 +1303,9 @@ void LibraryActivity::buildListScreen(UiApp::ScreenType& screen) {
   int bounds[4]{};
   renderer.getOrientedViewableTRBL(&bounds[0], &bounds[1], &bounds[2], &bounds[3]);
   const int16_t headerBottom = static_cast<int16_t>(TouchHeaderBackButton::contentTop(renderer, mappedInput));
-  const int buttonHintsHeight =
-      mappedInput.hasTouchHardware() ? 0 : UITheme::getInstance().getMetrics().buttonHintsHeight;
+  const int bottomReserve = mappedInput.hasTouchHardware() ? bounds[2] : UITheme::getButtonHintsReserve(renderer);
   screen.setContentMarginFromScreen(fui::Insets{headerBottom, static_cast<int16_t>(bounds[1]),
-                                                static_cast<int16_t>(FOOTER_HEIGHT + buttonHintsHeight + bounds[2]),
+                                                static_cast<int16_t>(FOOTER_HEIGHT + bottomReserve),
                                                 static_cast<int16_t>(bounds[3])});
   // Every header icon owns a 44px touch box, with 10px of clearance.
   const int16_t controlSize = HEADER_CONTROL_SIZE;
@@ -1593,19 +1592,24 @@ void LibraryActivity::render(RenderLock&&) {
   const char* confirmLabel = !mappedInput.hasTouchHardware() && rowCount() == 0 ? ""
                              : selection < CONTROL_COUNT                        ? tr(STR_SELECT)
                                                                                 : tr(STR_OPEN);
-  const auto labels =
-      mappedInput.mapLabels(mappedInput.withBackArrow(query.empty() ? tr(STR_HOME) : tr(STR_BACK)), confirmLabel,
-                            mappedInput.hasTouchHardware() ? tr(STR_DIR_UP) : tr(STR_SORT),
-                            mappedInput.hasTouchHardware() ? tr(STR_DIR_DOWN) : tr(STR_MENU));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  const DockAction backAction = query.empty() ? DockAction::Home : DockAction::Back;
+  const DockAction confirmAction = (!mappedInput.hasTouchHardware() && rowCount() == 0)
+                                       ? DockAction::None
+                                       : (selection < CONTROL_COUNT ? DockAction::Confirm : DockAction::Play);
+  const auto labels = mappedInput.mapLabels(
+      mappedInput.withBackArrow(query.empty() ? tr(STR_HOME) : tr(STR_BACK)), confirmLabel,
+      mappedInput.hasTouchHardware() ? tr(STR_DIR_UP) : tr(STR_SORT),
+      mappedInput.hasTouchHardware() ? tr(STR_DIR_DOWN) : tr(STR_MENU), backAction, confirmAction,
+      mappedInput.hasTouchHardware() ? DockAction::Up : DockAction::Menu,
+      mappedInput.hasTouchHardware() ? DockAction::Down : DockAction::Menu);
+  GUI.drawButtonHints(renderer, labels);
   char footer[32];
   snprintf(footer, sizeof(footer), tr(STR_LIBRARY_FILES_COUNT), static_cast<unsigned>(rowCount()));
   int bounds[4]{};
   renderer.getOrientedViewableTRBL(&bounds[0], &bounds[1], &bounds[2], &bounds[3]);
-  const int buttonHintsHeight =
-      mappedInput.hasTouchHardware() ? 0 : UITheme::getInstance().getMetrics().buttonHintsHeight;
+  const int bottomReserve = mappedInput.hasTouchHardware() ? bounds[2] : UITheme::getButtonHintsReserve(renderer);
   renderer.drawCenteredText(SMALL_FONT_ID,
-                            renderer.getScreenHeight() - bounds[2] - buttonHintsHeight -
+                            renderer.getScreenHeight() - bottomReserve -
                                 (FOOTER_HEIGHT + renderer.getLineHeight(SMALL_FONT_ID)) / 2,
                             footer);
   // drawPopup() refreshes the panel itself; avoid repeating the same frame.
@@ -1622,7 +1626,7 @@ void LibraryActivity::render(RenderLock&&) {
     if (listWindowOnly) {
       const auto header = TouchHeaderBackButton::headerRect(renderer, mappedInput);
       const int listTop = header.y + header.height;
-      const int listH = renderer.getScreenHeight() - bounds[2] - buttonHintsHeight - FOOTER_HEIGHT - listTop;
+      const int listH = renderer.getScreenHeight() - bottomReserve - FOOTER_HEIGHT - listTop;
       renderer.displayWindow(0, listTop, renderer.getScreenWidth(), listH);
     } else {
       renderer.displayBuffer();

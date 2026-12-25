@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "MappedInputManager.h"
+#include "components/themes/DockStyle.h"
 #include "components/themes/lyra/LyraTheme.h"
 
 namespace MinimalMetrics {
@@ -17,6 +19,7 @@ constexpr ThemeMetrics makeValues() {
   v.homeRecentBooksCount = 1;
   v.homeContinueReadingInMenu = false;
   v.homeMenuTopOffset = 0;
+  v.buttonHintsHeight = DockStyle::kDockTotalReserve;
   v.tabBarAppearance = ThemeTabBarAppearance::BorderedText;
   return v;
 }
@@ -57,6 +60,8 @@ class MinimalTheme : public LyraTheme {
                 const std::function<bool(int index)>& isHeader = nullptr, int rowHeightScale = 1,
                 bool showSelection = true) const override;
   void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3, const char* btn4,
+                       bool allowInvertedText = false) const override;
+  void drawButtonHints(GfxRenderer& renderer, const MappedInputManager::Labels& labels,
                        bool allowInvertedText = false) const override;
   static void drawHomeBottomDock(const GfxRenderer& renderer, const Rect& dockRect, int selectedSlot,
                                  bool hasRecentBook, bool inverted = false, bool registerTouch = true);

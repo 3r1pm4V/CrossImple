@@ -16,6 +16,9 @@
 #include <string>
 
 #include "CrossPointSettings.h"
+#include "components/themes/DockStyle.h"
+#include "components/themes/SketchDraw.h"
+#include "components/themes/ThemeHomeHelpers.h"
 #include "RecentBooksStore.h"
 #include "activities/reader/BookReadingStats.h"
 #include "activities/reader/DailyReadingStats.h"
@@ -73,9 +76,9 @@ EditorialLayout computeEditorialLayout(const GfxRenderer& renderer, const Rect& 
     return out;
   }
 
-  constexpr int kDockH = 54;
-  constexpr int kDockBottomPad = 14;
-  constexpr int kDockSidePad = 16;
+  constexpr int kDockH = DockStyle::kDockHeight;
+  constexpr int kDockBottomPad = DockStyle::kDockBottomPad;
+  constexpr int kDockSidePad = DockStyle::kDockSidePad;
   constexpr int kStatsH = 92;
   constexpr int kInfoH = 128;
 
@@ -87,7 +90,8 @@ EditorialLayout computeEditorialLayout(const GfxRenderer& renderer, const Rect& 
   out.coverRect = Rect{rect.x, rect.y, screenW, coverH};
   out.infoRect = Rect{rect.x + 18, infoY, screenW - 36, kInfoH};
   out.statsRect = Rect{rect.x + 18, statsY, screenW - 36, kStatsH};
-  out.dockRect = Rect{rect.x + kDockSidePad, dockY, screenW - kDockSidePad * 2, kDockH};
+  const Rect stdDock = DockStyle::computeStandardDockRect(renderer);
+  out.dockRect = Rect{rect.x + stdDock.x, rect.y + stdDock.y, stdDock.width, stdDock.height};
   return out;
 }
 
@@ -253,7 +257,8 @@ void drawTopStatusOverlay(const BaseTheme& theme, const GfxRenderer& renderer, c
     const int dateW = renderer.getTextWidth(statusFontId, dateBuf);
     renderer.drawText(statusFontId, statusRect.x + (statusRect.width - dateW) / 2, dateY, dateBuf, fg);
   }
-  renderer.drawLine(statusRect.x, statusRect.y + barH, statusRect.x + statusRect.width, statusRect.y + barH, fg);
+  SketchDraw::drawSketchLine(renderer, statusRect.x, statusRect.y + barH, statusRect.x + statusRect.width,
+                             statusRect.y + barH, 2, fg, 5);
 }
 
 void drawSegmentedProgressBar(const GfxRenderer& renderer, const int x, const int y, const int width, const int pct,
@@ -305,23 +310,31 @@ void drawBookInfoSection(const GfxRenderer& renderer, const Rect& infoRect, cons
   if (!book.author.empty()) {
     const int authorMaxW = std::max(0, infoRect.width - chapterReserveW);
     if (authorMaxW > 16) {
-      const auto authorTrunc =
-          renderer.truncatedText(SMALL_FONT_ID, book.author.c_str(), authorMaxW, EpdFontFamily::REGULAR);
-      renderer.drawText(SMALL_FONT_ID, infoRect.x, infoRect.y, authorTrunc.c_str(), fg);
+      const int authorFont = renderer.filenameFontId(PLAYPEN_10_FONT_ID);
+      char noParen[192];
+      const char* cand = book.author.c_str();
+      if (renderer.getTextWidth(authorFont, cand, EpdFontFamily::REGULAR) > authorMaxW) {
+        ThemeHomeHelpers::stripParentheticals(cand, noParen, sizeof(noParen));
+        if (noParen[0] != '\0') cand = noParen;
+      }
+      const auto authorTrunc = renderer.truncatedText(authorFont, cand, authorMaxW, EpdFontFamily::REGULAR);
+      renderer.drawText(authorFont, infoRect.x, infoRect.y - 2, authorTrunc.c_str(), fg);
     }
   }
 
   // Row 2: Title (left) + Circular "->" continue button (right)
   const int titleY = infoRect.y + 22;
-  const auto titleTrunc = renderer.truncatedText(UI_12_FONT_ID, book.title.c_str(), textMaxW, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, infoRect.x, titleY + 4, titleTrunc.c_str(), fg, EpdFontFamily::BOLD);
+  const int titleFont = renderer.filenameFontId(PLAYPEN_12_FONT_ID);
+  const auto titleTrunc = renderer.truncatedText(titleFont, book.title.c_str(), textMaxW, EpdFontFamily::BOLD);
+  renderer.drawText(titleFont, infoRect.x, titleY + 4, titleTrunc.c_str(), fg, EpdFontFamily::BOLD);
 
   if (showContinueButton) {
     const int btnCenterX = btnX + btnSize / 2;
     const int btnCenterY = titleY + btnSize / 2 - 2;
     const Color btnFill = inverted ? Color::White : Color::Black;
     if (activeNavSelection == 3) {
-      renderer.drawRoundedRect(btnX - 3, titleY - 5, btnSize + 6, btnSize + 6, 2, (btnSize + 6) / 2, fg);
+      SketchDraw::drawSketchCircle(renderer, btnX + btnSize / 2, titleY - 2 + btnSize / 2, btnSize / 2 + 3, false, 2,
+                                   fg, 7);
     }
     renderer.fillRoundedRect(btnX, titleY - 2, btnSize, btnSize, btnSize / 2, btnFill);
     // Draw crisp right arrow inside the circle

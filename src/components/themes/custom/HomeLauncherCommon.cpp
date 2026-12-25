@@ -1,4 +1,5 @@
 #include "HomeLauncherCommon.h"
+#include "components/themes/DockStyle.h"
 
 #include <Bitmap.h>
 #include <BitmapHelpers.h>
@@ -153,12 +154,8 @@ HomeLauncherData buildHomeLauncherData(const GfxRenderer& renderer, const std::v
   d.screenW = renderer.getScreenWidth();
   d.screenH = renderer.getScreenHeight();
 
-  constexpr int kDockH = 54;
-  constexpr int kDockBottomPad = 14;
-  constexpr int kDockSidePad = 16;
-  const int dockY = d.screenH - kDockH - kDockBottomPad;
-  d.dockRect = Rect{kDockSidePad, dockY, d.screenW - kDockSidePad * 2, kDockH};
-  d.contentRect = Rect{0, 0, d.screenW, std::max(1, dockY - 6)};
+  d.dockRect = DockStyle::computeStandardDockRect(renderer);
+  d.contentRect = Rect{0, 0, d.screenW, std::max(1, d.dockRect.y - 6)};
 
   // Clock & date + reading stats unified through getCurrentLocalDailyReadingDateTime (same timezone & date boundary)
   ReadingStatsDateTime localNow;

@@ -316,9 +316,10 @@ bool FilenameFontSystem::attachMiniCache(GfxRenderer& renderer) {
   miniCache_.fontData.advanceY = 20;
   miniCache_.fontData.ascender = 16;
   miniCache_.fontData.descender = -4;
-  miniCache_.fontData.is2Bit = false;
+  miniCache_.fontData.is2Bit = true;
   miniCache_.font = std::make_unique<EpdFont>(&miniCache_.fontData);
   renderer.setFilenameFallback(UI_12_FONT_ID, -103, miniCache_.font.get(), nullptr);
+  renderer.setFilenameFallback(PLAYPEN_12_FONT_ID, -104, miniCache_.font.get(), nullptr);
   miniCache_.attachedToRenderer = true;
   return true;
 }
@@ -449,9 +450,10 @@ bool FilenameFontSystem::ensureLoaded(GfxRenderer& renderer) {
       boldPath_ = boldFile->path;
     }
   }
-  static constexpr int primaryIds[] = {SMALL_FONT_ID, UI_10_FONT_ID, UI_12_FONT_ID};
-  static constexpr uint8_t sizes[] = {8, 10, 12};
-  for (size_t i = 0; i < 3; ++i) {
+  static constexpr int primaryIds[] = {SMALL_FONT_ID, UI_10_FONT_ID, UI_12_FONT_ID, PLAYPEN_10_FONT_ID,
+                                       PLAYPEN_12_FONT_ID};
+  static constexpr uint8_t sizes[] = {8, 10, 12, 10, 12};
+  for (size_t i = 0; i < 5; ++i) {
     const auto regular = regular_->atSize(sizes[i]);
     const auto bold = bold_ ? bold_->atSize(sizes[i]) : nullptr;
     if (!renderer.setFilenameFallback(primaryIds[i], -101 - static_cast<int>(i), regular, bold)) {

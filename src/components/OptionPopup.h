@@ -323,8 +323,10 @@ class OptionPopup {
     if (!active) return false;
     const auto popupLabels = input.mapLabels(
         confirmationMode ? MappedInputManager::Label(tr(STR_CANCEL)) : input.withBackArrow(tr(STR_BACK)),
-        confirmationMode && footerFocused ? tr(STR_SAVE) : tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-    GUI.drawButtonHints(renderer, popupLabels.btn1, popupLabels.btn2, popupLabels.btn3, popupLabels.btn4, true);
+        confirmationMode && footerFocused ? tr(STR_SAVE) : tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN),
+        confirmationMode ? DockAction::Cancel : DockAction::Back, DockAction::Confirm, DockAction::Up,
+        DockAction::Down);
+    GUI.drawButtonHints(renderer, popupLabels, true);
     render(renderer);
     renderer.displayBuffer();
     return true;

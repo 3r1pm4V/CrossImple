@@ -26,6 +26,8 @@
 #include "activities/reader/ReadingStatsUtils.h"
 #include "components/TouchRegistry.h"
 #include "components/UITheme.h"
+#include "components/themes/SketchDraw.h"
+#include "components/themes/ThemeHomeHelpers.h"
 #include "components/UiAppHelpers.h"
 #include "components/icons/book24.h"
 #include "components/icons/settings.h"
@@ -335,19 +337,21 @@ void drawStatsCards(const GfxRenderer& renderer, const Rect& area, const GlobalR
   const Rect rightCard{area.x + cardW + kGap, area.y, area.width - cardW - kGap, area.height};
 
   renderer.fillRoundedRect(leftCard.x, leftCard.y, leftCard.width, leftCard.height, kCardRadius, Color::White);
-  renderer.drawRoundedRect(leftCard.x, leftCard.y, leftCard.width, leftCard.height, 1, kCardRadius, true);
+  SketchDraw::drawSketchRoundedRect(renderer, leftCard.x, leftCard.y, leftCard.width, leftCard.height, kCardRadius, 2,
+                                    true, 3);
   renderer.fillRoundedRect(rightCard.x, rightCard.y, rightCard.width, rightCard.height, kCardRadius, Color::White);
-  renderer.drawRoundedRect(rightCard.x, rightCard.y, rightCard.width, rightCard.height, 1, kCardRadius, true);
+  SketchDraw::drawSketchRoundedRect(renderer, rightCard.x, rightCard.y, rightCard.width, rightCard.height, kCardRadius,
+                                    2, true, 7);
 
   // Left card: Today's reading + Reading speed (WPM)
   constexpr int pad = 14;
   char buf[48];
-  renderer.drawText(UI_10_FONT_ID, leftCard.x + pad, leftCard.y + 14, "Today's reading", true);
+  renderer.drawText(PLAYPEN_10_FONT_ID, leftCard.x + pad, leftCard.y + 12, "Today's reading", true);
 
-  snprintf(buf, sizeof(buf), "%lu min", static_cast<unsigned long>(snap.todayMinutes));
-  renderer.drawText(UI_12_FONT_ID, leftCard.x + pad, leftCard.y + 42, buf, true, EpdFontFamily::BOLD);
+  snprintf(buf, sizeof(buf), "%lum", static_cast<unsigned long>(snap.todayMinutes));
+  renderer.drawText(PLAYPEN_12_FONT_ID, leftCard.x + pad, leftCard.y + 40, buf, true, EpdFontFamily::BOLD);
 
-  renderer.drawText(UI_10_FONT_ID, leftCard.x + pad, leftCard.y + 82, tr(STR_STATS_WORDS_PER_MIN), true);
+  renderer.drawText(PLAYPEN_10_FONT_ID, leftCard.x + pad, leftCard.y + 80, tr(STR_STATS_WORDS_PER_MIN), true);
 
   const uint16_t wpm = bookStats ? bookStats->wordsPerMinute() : 0;
   if (wpm > 0) {
@@ -355,22 +359,22 @@ void drawStatsCards(const GfxRenderer& renderer, const Rect& area, const GlobalR
   } else {
     snprintf(buf, sizeof(buf), "-- wpm");
   }
-  renderer.drawText(UI_12_FONT_ID, leftCard.x + pad, leftCard.y + 110, buf, true, EpdFontFamily::BOLD);
+  renderer.drawText(PLAYPEN_12_FONT_ID, leftCard.x + pad, leftCard.y + 108, buf, true, EpdFontFamily::BOLD);
 
   if (snap.streakDays > 0) {
     snprintf(buf, sizeof(buf), tr(STR_STATS_DAY_STREAK_FORMAT), static_cast<unsigned>(snap.streakDays));
   } else {
     snprintf(buf, sizeof(buf), "%s", snap.hasRtc ? tr(STR_STATS_NO_STREAK) : "--");
   }
-  renderer.drawText(UI_10_FONT_ID, leftCard.x + pad, leftCard.y + leftCard.height - 34, buf, true);
+  renderer.drawText(PLAYPEN_10_FONT_ID, leftCard.x + pad, leftCard.y + leftCard.height - 34, buf, true);
 
   // Right card: This week
-  renderer.drawText(UI_10_FONT_ID, rightCard.x + pad, rightCard.y + 18, "This week", true);
+  renderer.drawText(PLAYPEN_10_FONT_ID, rightCard.x + pad, rightCard.y + 16, "This week", true);
 
   snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(snap.weekMinutes));
-  const int numW = renderer.getTextWidth(UI_12_FONT_ID, buf, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, rightCard.x + pad, rightCard.y + 54, buf, true, EpdFontFamily::BOLD);
-  renderer.drawText(UI_10_FONT_ID, rightCard.x + pad + numW + 5, rightCard.y + 56, "min", true);
+  const int numW = renderer.getTextWidth(PLAYPEN_12_FONT_ID, buf, EpdFontFamily::BOLD);
+  renderer.drawText(PLAYPEN_12_FONT_ID, rightCard.x + pad, rightCard.y + 52, buf, true, EpdFontFamily::BOLD);
+  renderer.drawText(PLAYPEN_10_FONT_ID, rightCard.x + pad + numW + 5, rightCard.y + 54, "m", true);
 
   snprintf(buf, sizeof(buf), "Avg %lu min/day", static_cast<unsigned long>(snap.avgMinutesPerDay));
   renderer.drawText(SMALL_FONT_ID, rightCard.x + pad, rightCard.y + 96, buf, true);
@@ -422,14 +426,16 @@ void drawBookThumbnail(const GfxRenderer& renderer, const Rect& thumbRect, const
         renderer.drawBitmap(bitmap, bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height);
         renderer.maskRoundedRectOutsideCorners(bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height,
                                                kCoverRadius, Color::White);
-        renderer.drawRoundedRect(bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height, 1, kCoverRadius, true);
+        SketchDraw::drawSketchRoundedRect(renderer, bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height,
+                                          kCoverRadius, 2, true, 11);
         drewCover = true;
       }
       file.close();
     }
   }
   if (!drewCover) {
-    renderer.drawRoundedRect(thumbRect.x, thumbRect.y, thumbRect.width, thumbRect.height, 1, kCoverRadius, true);
+    SketchDraw::drawSketchRoundedRect(renderer, thumbRect.x, thumbRect.y, thumbRect.width, thumbRect.height,
+                                      kCoverRadius, 2, true, 13);
     renderer.drawIcon(Book24Icon, thumbRect.x + (thumbRect.width - 24) / 2, thumbRect.y + (thumbRect.height - 24) / 2,
                       24, 24);
   }
@@ -438,15 +444,14 @@ void drawBookThumbnail(const GfxRenderer& renderer, const Rect& thumbRect, const
 void drawContinueReadingOverlay(const GfxRenderer& renderer, const Rect& cardRect, const Rect& thumbRect,
                                 const std::vector<RecentBook>& recentBooks, const BookReadingStats* stats,
                                 const float progressPercent, const bool registerTouch) {
-  // Draw card border cleanly (1px normal, 2px when focused)
-  renderer.drawRoundedRect(cardRect.x, cardRect.y, cardRect.width, cardRect.height, continueCardFocused ? 2 : 1,
-                           kCardRadius, true);
+  SketchDraw::drawSketchRoundedRect(renderer, cardRect.x, cardRect.y, cardRect.width, cardRect.height, kCardRadius,
+                                    continueCardFocused ? 3 : 2, true, 15);
 
   if (recentBooks.empty()) {
     const char* emptyMsg = tr(STR_NO_OPEN_BOOK);
-    const int msgW = renderer.getTextWidth(UI_10_FONT_ID, emptyMsg);
-    const int msgY = cardRect.y + (cardRect.height - renderer.getLineHeight(UI_10_FONT_ID)) / 2;
-    renderer.drawText(UI_10_FONT_ID, cardRect.x + (cardRect.width - msgW) / 2, msgY, emptyMsg, true);
+    const int msgW = renderer.getTextWidth(PLAYPEN_10_FONT_ID, emptyMsg);
+    const int msgY = cardRect.y + (cardRect.height - renderer.getLineHeight(PLAYPEN_10_FONT_ID)) / 2;
+    renderer.drawText(PLAYPEN_10_FONT_ID, cardRect.x + (cardRect.width - msgW) / 2, msgY, emptyMsg, true);
     return;
   }
 
@@ -458,12 +463,12 @@ void drawContinueReadingOverlay(const GfxRenderer& renderer, const Rect& cardRec
   const int textX = thumbRect.x + thumbRect.width + 14;
   const int textW = cardRect.x + cardRect.width - kBookCardPad - textX;
   const char* title = book.title.empty() ? book.path.c_str() : book.title.c_str();
-  auto titleLines =
-      renderer.wrappedText(renderer.filenameFontId(UI_12_FONT_ID), title, textW, 2, EpdFontFamily::BOLD);
-  const int lineH = renderer.getLineHeight(renderer.filenameFontId(UI_12_FONT_ID));
-  int textY = cardRect.y + 14;
+  const int titleFont = renderer.filenameFontId(PLAYPEN_12_FONT_ID);
+  auto titleLines = renderer.wrappedText(titleFont, title, textW, 2, EpdFontFamily::BOLD);
+  const int lineH = renderer.getLineHeight(titleFont);
+  int textY = cardRect.y + 12;
   for (const auto& line : titleLines) {
-    renderer.drawText(renderer.filenameFontId(UI_12_FONT_ID), textX, textY, line.c_str(), true, EpdFontFamily::BOLD);
+    renderer.drawText(titleFont, textX, textY, line.c_str(), true, EpdFontFamily::BOLD);
     textY += lineH;
   }
 
@@ -471,21 +476,16 @@ void drawContinueReadingOverlay(const GfxRenderer& renderer, const Rect& cardRec
   char readBuf[48];
   if (stats && stats->totalReadingSeconds >= 60) {
     char durBuf[20];
-    formatCompactReadingDuration(stats->totalReadingSeconds, durBuf, sizeof(durBuf));
+    ThemeHomeHelpers::formatCompactDuration(stats->totalReadingSeconds, durBuf, sizeof(durBuf));
     snprintf(readBuf, sizeof(readBuf), "Read: %d%% - %s", pct, durBuf);
   } else {
     snprintf(readBuf, sizeof(readBuf), "Read: %d%%", pct);
   }
-  const int barY = cardRect.y + cardRect.height - 20;
-  const int readY = barY - renderer.getLineHeight(UI_10_FONT_ID) - 6;
-  renderer.drawText(UI_10_FONT_ID, textX, readY, readBuf, true);
+  const int barY = cardRect.y + cardRect.height - 22;
+  const int readY = barY - renderer.getLineHeight(PLAYPEN_10_FONT_ID) - 4;
+  renderer.drawText(PLAYPEN_10_FONT_ID, textX, readY, readBuf, true);
 
-  constexpr int barH = 6;
-  renderer.drawRoundedRect(textX, barY, textW, barH, 1, 3, true);
-  const int fillW = (textW * pct) / 100;
-  if (fillW > 2) {
-    renderer.fillRoundedRect(textX, barY, fillW, barH, 3, Color::Black);
-  }
+  SketchDraw::drawSketchProgressBar(renderer, textX, barY, textW, 8, static_cast<float>(pct) / 100.0f, true, 19);
 }
 
 void drawTouchMenuIcon(const GfxRenderer& renderer, const Rect& menuRect, const bool registerTouch) {

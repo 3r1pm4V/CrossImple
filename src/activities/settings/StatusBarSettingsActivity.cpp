@@ -553,7 +553,8 @@ void StatusBarSettingsActivity::render(RenderLock&&) {
                             : view == View::Top  ? tr(STR_TOP_STATUS_BAR)
                                                  : tr(STR_BOTTOM_STATUS_BAR);
   const auto labels =
-      mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+      mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN),
+                            DockAction::Back, DockAction::Confirm, DockAction::Up, DockAction::Down);
   const Rect header = settingsHeaderRect();
   const bool showHeaderStatus = view == View::Root;
   uiReady = false;
@@ -573,7 +574,7 @@ void StatusBarSettingsActivity::render(RenderLock&&) {
     if (pass == 7) LOG_DBG("SBS", "Status bar list did not settle after 8 passes");
   }
   uiReady = true;
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, true);
+  GUI.drawButtonHints(renderer, labels, true);
   if (view != View::Root && (displayContext || !SETTINGS.readerStatusBar(selectedPosition()).hidden)) {
     const auto position = selectedPosition();
     const int barHeight = displayContext

@@ -1,6 +1,7 @@
 #include "BaseTheme.h"
 
 #include <FreeInkUIGfxRenderer.h>
+#include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalGPIO.h>
@@ -18,6 +19,7 @@
 #include "CrossPointSettings.h"
 #include "DeviceCapabilities.h"
 #include "I18n.h"
+#include "I18nKeys.h"
 #include "RecentBooksStore.h"
 #include "activities/reader/BookReadingStats.h"
 #include "components/HeaderDate.h"
@@ -26,12 +28,135 @@
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
+#include "components/themes/SketchDraw.h"
+#include "components/icons/dockIcons.h"
+#include "components/icons/listIcons.h"
+#include "components/icons/touchHeaderIcons.h"
 #include "fontIds.h"
 
 // Internal constants
 namespace {
 constexpr int homeMenuMargin = 20;
 constexpr int homeMarginTop = 30;
+
+void drawSmoothThickLine(const GfxRenderer& renderer, const int x0, const int y0, const int x1, const int y1,
+                         const bool black) {
+  renderer.drawLine(x0, y0, x1, y1, black);
+  renderer.drawLine(x0 + 1, y0, x1 + 1, y1, black);
+  renderer.drawLine(x0, y0 + 1, x1, y1 + 1, black);
+}
+
+void drawHintDockVectorIcon(const GfxRenderer& renderer, const int x, const int y, const DockAction icon,
+                              const bool black) {
+  freeink::ui::GfxRendererTarget uiTarget(renderer);
+  const auto drawBitmap32 = [&](const freeink::Icon& bmp) {
+    uiTarget.bitmap(freeink::ui::Rect{static_cast<int16_t>(x), static_cast<int16_t>(y), 32, 32},
+                    freeink::ui::bitmapFromIcon(bmp), freeink::ui::BitmapMode::Center,
+                    freeink::ui::Paint::solid(black ? freeink::ui::Color::Black : freeink::ui::Color::White));
+  };
+
+  // Use crisp 32x32 Lucide icons already built into the firmware where available,
+  // and smooth 2px drawLine vectors for the remaining actions.
+  switch (icon) {
+    case DockAction::Back:
+      drawBitmap32(dock_back_32);
+      break;
+    case DockAction::Home:
+      drawBitmap32(dock_home_32);
+      break;
+    case DockAction::Up:
+      drawBitmap32(dock_up_32);
+      break;
+    case DockAction::Down:
+      drawBitmap32(dock_down_32);
+      break;
+    case DockAction::Left:
+      drawBitmap32(dock_left_32);
+      break;
+    case DockAction::Right:
+      drawBitmap32(dock_right_32);
+      break;
+    case DockAction::Connect:
+    case DockAction::Wifi:
+      drawBitmap32(icon_wifi_32);
+      break;
+    case DockAction::Cancel:
+      drawBitmap32(dock_cancel_32);
+      break;
+    case DockAction::Confirm:
+      drawBitmap32(dock_confirm_32);
+      break;
+    case DockAction::Play:
+    case DockAction::Continue:
+      drawBitmap32(dock_play_32);
+      break;
+    case DockAction::Plus:
+      drawBitmap32(dock_plus_32);
+      break;
+    case DockAction::Minus:
+      drawBitmap32(dock_minus_32);
+      break;
+    case DockAction::Trash: {
+      renderer.fillRect(x + 12, y + 5, 8, 2, black);
+      renderer.fillRect(x + 7, y + 8, 18, 3, black);
+      renderer.drawRoundedRect(x + 9, y + 10, 14, 16, 2, 2, black);
+      renderer.fillRect(x + 13, y + 13, 2, 10, black);
+      renderer.fillRect(x + 17, y + 13, 2, 10, black);
+      break;
+    }
+    case DockAction::Download:
+      drawBitmap32(dock_download_32);
+      break;
+    case DockAction::Retry:
+    case DockAction::Refresh:
+      drawBitmap32(dock_retry_32);
+      break;
+    case DockAction::Menu:
+    case DockAction::Files:
+      drawBitmap32(dock_menu_32);
+      break;
+    case DockAction::Library:
+      drawBitmap32(dock_book_32);
+      break;
+    case DockAction::Settings:
+      drawBitmap32(dock_settings_32);
+      break;
+    case DockAction::None:
+    case DockAction::TextOnly:
+    default:
+      break;
+  }
+}
+
+void drawTruncatedDockLabel(GfxRenderer& renderer, const Rect& slot, const int pageWidth, const int bottomInset,
+                            const char* label, const bool selected, const bool invertText) {
+  if (!label || !label[0]) return;
+  const int maxW = std::max(12, slot.width - 10);
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "%s", label);
+  if (renderer.getTextWidth(SMALL_FONT_ID, buf) > maxW) {
+    size_t len = std::strlen(buf);
+    while (len > 1) {
+      --len;
+      if ((static_cast<unsigned char>(buf[len]) & 0xC0) == 0x80) continue;
+      buf[len] = '\0';
+      if (len + 3 < sizeof(buf)) {
+        std::memcpy(buf + len, "...", 4);
+      }
+      if (renderer.getTextWidth(SMALL_FONT_ID, buf) <= maxW) break;
+      buf[len] = '\0';
+    }
+  }
+  const int tw = renderer.getTextWidth(SMALL_FONT_ID, buf);
+  const int th = renderer.getTextHeight(SMALL_FONT_ID);
+  renderer.setOrientation(invertText ? GfxRenderer::Orientation::PortraitInverted : GfxRenderer::Orientation::Portrait);
+  const int tx = invertText ? (pageWidth - (slot.x + slot.width) + std::max(2, (slot.width - tw) / 2))
+                            : (slot.x + std::max(2, (slot.width - tw) / 2));
+  const int ty = invertText ? (bottomInset + DockStyle::kDockBottomPad + std::max(1, (slot.height - th) / 2))
+                            : (slot.y + std::max(1, (slot.height - th) / 2));
+  renderer.drawText(SMALL_FONT_ID, tx, ty, buf, !selected);
+  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+}
 
 }  // namespace
 
@@ -155,65 +280,71 @@ void BaseTheme::drawProgressBar(const GfxRenderer& renderer, Rect rect, const si
 
 void BaseTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                 const char* btn4, const bool allowInvertedText) const {
+  const MappedInputManager::Labels labels{btn1, btn2, btn3, btn4};
+  drawButtonHints(renderer, labels, allowInvertedText);
+}
+
+void BaseTheme::drawButtonHints(GfxRenderer& renderer, const MappedInputManager::Labels& labels,
+                                const bool allowInvertedText) const {
+  drawButtonHintsDock(renderer, labels, allowInvertedText, -1);
+}
+
+void BaseTheme::drawButtonHintsDock(GfxRenderer& renderer, const MappedInputManager::Labels& labels,
+                                    const bool allowInvertedText, const int selectedSlot) const {
   if (!deviceUsesFrontButtonHints(gpio)) return;
 
-  const GfxRenderer::Orientation orig_orientation = renderer.getOrientation();
-  const bool invertText = allowInvertedText && orig_orientation == GfxRenderer::Orientation::PortraitInverted;
+  const GfxRenderer::Orientation origOrientation = renderer.getOrientation();
+  const bool invertText = allowInvertedText && origOrientation == GfxRenderer::Orientation::PortraitInverted;
   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
 
+  const int pageWidth = renderer.getScreenWidth();
   const int pageHeight = renderer.getScreenHeight();
-  constexpr int buttonWidth = 106;
-  constexpr int buttonHeight = BaseMetrics::values.buttonHintsHeight;
-  const int buttonY =
-      BaseMetrics::values.buttonHintsHeight + UITheme::getButtonHintsBottomInset(renderer);  // Distance from bottom
-  const int textYOffset = std::max(1, (buttonHeight - renderer.getTextHeight(UI_10_FONT_ID)) / 2);
-  // Keyed to the portrait panel width: the 528-wide X3 gets more spacing than
-  // the 480-wide boards (X4, X4 Pro, and the other 800x480 panels).
-#if FREEINK_DEVICE_METALIO_EINK4
-  constexpr int narrowButtonPositions[] = {16, 130, 244, 358};
-#else
-  constexpr int narrowButtonPositions[] = {25, 130, 245, 350};
-#endif
-  constexpr int wideButtonPositions[] = {38, 154, 268, 384};
-  const int* buttonPositions = renderer.getScreenWidth() >= 528 ? wideButtonPositions : narrowButtonPositions;
-  const char* labels[] = {btn1, btn2, btn3, btn4};
+  const int bottomInset = UITheme::getButtonHintsBottomInset(renderer);
+  const Rect dockRect = DockStyle::computeStandardDockRect(renderer);
 
-  for (int i = 0; i < 4; i++) {
-    const int x = UITheme::getHintSafeX(renderer, buttonPositions[i], buttonWidth);
-    if (labels[i] != nullptr && labels[i][0] != '\0') {
+  // Clear reserve band above/around dock so fast refreshes never leave old hint artifacts.
+  const int reserve = UITheme::getButtonHintsReserve(renderer);
+  if (reserve > 0) {
+    renderer.fillRect(0, pageHeight - reserve, pageWidth, reserve, false);
+  }
+  DockStyle::drawDockFrame(renderer, dockRect, false);
+
+  const char* labelPtrs[4] = {labels.btn1, labels.btn2, labels.btn3, labels.btn4};
+  const DockAction actions[4] = {labels.action1, labels.action2, labels.action3, labels.action4};
+
+  for (int displaySlot = 0; displaySlot < 4; ++displaySlot) {
+    const int hwBtn = invertText ? (3 - displaySlot) : displaySlot;
+    const char* label = labelPtrs[hwBtn];
+    const DockAction action = actions[hwBtn];
+    if (label == nullptr || label[0] == '\0' || action == DockAction::None) continue;
+
+    const Rect slot = DockStyle::dockSlotRect(dockRect, displaySlot);
 #if FREEINK_DEVICE_METALIO_EINK4
-      const int hitLeft = (i == 0) ? 0 : (x - 4);
-      const int hitRight = (i == 3) ? renderer.getScreenWidth() : (x + buttonWidth + 4);
-      const int hitTop = std::max(0, pageHeight - buttonY - 12);
-      const Rect hitRect{hitLeft, hitTop, hitRight - hitLeft, pageHeight - hitTop};
+    const int hitLeft = (displaySlot == 0) ? 0 : (slot.x - 2);
+    const int hitRight = (displaySlot == 3) ? pageWidth : (slot.x + slot.width + 2);
+    const int hitTop = std::max(0, dockRect.y - 12);
+    const Rect hitRect{hitLeft, hitTop, hitRight - hitLeft, pageHeight - hitTop};
 #else
-      const Rect hitRect{x, pageHeight - buttonY, buttonWidth, buttonHeight};
+    const Rect hitRect = slot;
 #endif
-      TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(renderer, hitRect, orig_orientation), i,
-                                       TouchRegistry::Button);
-      renderer.fillRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, false);
-      renderer.drawRect(x, pageHeight - buttonY, buttonWidth, buttonHeight);
-    } else if (labels[i] != nullptr) {
-      // Fast refreshes retain the previous hint pixels. Clear a label that was
-      // present on the last screen before leaving this button slot inactive.
-      renderer.fillRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, false);
+    TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(renderer, hitRect, origOrientation), hwBtn,
+                                     TouchRegistry::Button);
+
+    const bool selected = (hwBtn == selectedSlot);
+    if (selected) {
+      DockStyle::drawDockSlotSelection(renderer, dockRect, displaySlot, false);
+    }
+
+    if (action != DockAction::TextOnly) {
+      const int iconX = slot.x + (slot.width - DockStyle::kDockIconSize) / 2;
+      const int iconY = slot.y + (slot.height - DockStyle::kDockIconSize) / 2;
+      drawHintDockVectorIcon(renderer, iconX, iconY, action, !selected);
+    } else {
+      drawTruncatedDockLabel(renderer, slot, pageWidth, bottomInset, label, selected, invertText);
     }
   }
 
-  renderer.setOrientation(invertText ? GfxRenderer::Orientation::PortraitInverted : GfxRenderer::Orientation::Portrait);
-  const int textY =
-      invertText ? UITheme::getButtonHintsBottomInset(renderer) + textYOffset : pageHeight - buttonY + textYOffset;
-
-  for (int i = 0; i < 4; i++) {
-    if (labels[i] != nullptr && labels[i][0] != '\0') {
-      const int x = buttonPositions[invertText ? 3 - i : i];
-      const int textWidth = renderer.getTextWidth(UI_10_FONT_ID, labels[i]);
-      const int textX = UITheme::getHintSafeX(renderer, x + (buttonWidth - 1 - textWidth) / 2, textWidth);
-      renderer.drawText(UI_10_FONT_ID, textX, textY, labels[i]);
-    }
-  }
-
-  renderer.setOrientation(orig_orientation);
+  renderer.setOrientation(origOrientation);
 }
 
 void BaseTheme::drawSideButtonHints(const GfxRenderer& renderer, const char* topBtn, const char* bottomBtn) const {
@@ -621,7 +752,7 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
           renderer.drawBitmap(bitmap, bookX, bookY, bookWidth, bookHeight);
 
           // Draw border around the card
-          renderer.drawRect(bookX, bookY, bookWidth, bookHeight);
+          SketchDraw::drawSketchRoundedRect(renderer, bookX, bookY, bookWidth, bookHeight, 6, 2, true, 5);
 
           // No bookmark ribbon when cover is shown - it would just cover the art
 
@@ -643,7 +774,7 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
       if (bookSelected) {
         renderer.fillRect(bookX, bookY, bookWidth, bookHeight);
       } else {
-        renderer.drawRect(bookX, bookY, bookWidth, bookHeight);
+        SketchDraw::drawSketchRoundedRect(renderer, bookX, bookY, bookWidth, bookHeight, 6, 2, true, 7);
       }
 
       // Draw bookmark ribbon when no cover image (visual decoration)

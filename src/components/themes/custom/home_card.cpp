@@ -13,6 +13,8 @@
 #include <memory>
 #include <vector>
 
+#include "components/themes/SketchDraw.h"
+#include "components/themes/ThemeHomeHelpers.h"
 #include "components/themes/minimal/MinimalTheme.h"
 #include "fontIds.h"
 
@@ -198,28 +200,28 @@ void drawStaticCardBackground(const GfxRenderer& renderer, const HomeLauncherDat
   const int innerX = cardX + kPadX;
   const int innerW = cardW - kPadX * 2;
 
-  renderer.drawRect(cardX, cardY, cardW, cardH, 2, true);
+  SketchDraw::drawSketchRoundedRect(renderer, cardX, cardY, cardW, cardH, 8, 2, true, 3);
 
   const int titleRuleY = cardY + 40;
-  renderer.fillRect(innerX, titleRuleY, innerW, 2, true);
-  renderer.fillRect(innerX, titleRuleY + 3, innerW, 2, true);
+  SketchDraw::drawSketchLine(renderer, innerX, titleRuleY, innerX + innerW, titleRuleY, 2, true, 5);
+  SketchDraw::drawSketchLine(renderer, innerX, titleRuleY + 4, innerX + innerW, titleRuleY + 4, 2, true, 7);
 
   const int coverX = innerX;
   const int coverY = titleRuleY + 18;
-  renderer.drawRect(coverX, coverY, 160, 228, 2, true);
+  SketchDraw::drawSketchRoundedRect(renderer, coverX, coverY, 160, 228, 6, 2, true, 9);
 
   const int progBarY = coverY + 228 + 36;
   constexpr int progBarH = 14;
-  renderer.drawRect(innerX, progBarY, innerW, progBarH, 2, true);
+  (void)progBarH;
 
   const int tableTopY = progBarY + progBarH + 22;
-  renderer.fillRect(innerX, tableTopY, innerW, 2, true);
+  SketchDraw::drawSketchLine(renderer, innerX, tableTopY, innerX + innerW, tableTopY, 2, true, 11);
   const int tableHdrBotY = tableTopY + 28;
-  renderer.drawLine(innerX, tableHdrBotY, innerX + innerW, tableHdrBotY, true);
+  SketchDraw::drawSketchLine(renderer, innerX, tableHdrBotY, innerX + innerW, tableHdrBotY, 2, true, 13);
 
   constexpr int rowH = 36;
   const int tableBotY = tableHdrBotY + 5 * rowH + 6;
-  renderer.fillRect(innerX, tableBotY, innerW, 2, true);
+  SketchDraw::drawSketchLine(renderer, innerX, tableBotY, innerX + innerW, tableBotY, 2, true, 15);
 }
 
 void drawHeaderStrip(const GfxRenderer& renderer, const HomeLauncherData& data) {
@@ -296,9 +298,8 @@ void HomeCardLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunc
   const int infoX = coverX + 160 + 18;
   const int infoW = innerX + innerW - infoX;
 
-  ensureScalableBuiltinSize(const_cast<GfxRenderer&>(renderer), 0, 18);
-  const int titleFontId = scalableBuiltinReaderFontId(0, 18);
-  const int authorFontId = UI_12_FONT_ID;
+  const int titleFontId = renderer.filenameFontId(PLAYPEN_12_FONT_ID);
+  const int authorFontId = renderer.filenameFontId(PLAYPEN_10_FONT_ID);
 
   int curY = coverY;
   renderer.drawText(SMALL_FONT_ID, infoX, curY, tr(STR_CARD_LABEL_TITLE), true);
@@ -312,20 +313,23 @@ void HomeCardLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunc
     curY += renderer.getLineHeight(titleFontId) + 2;
   }
   curY += 4;
-  renderer.drawLine(infoX, curY, infoX + infoW, curY, true);
-  curY += 10;
+  SketchDraw::drawSketchLine(renderer, infoX, curY, infoX + infoW, curY, 2, true, 17);
+  curY += 8;
 
   renderer.drawText(SMALL_FONT_ID, infoX, curY, tr(STR_CARD_LABEL_AUTHOR), true);
   curY += renderer.getLineHeight(SMALL_FONT_ID) + 4;
   const std::string cleanedAuthor = data.book ? home_launcher::cleanAuthorName(data.book->author) : std::string{};
   const char* authorStr = !cleanedAuthor.empty() ? cleanedAuthor.c_str() : "—";
-  const auto authorLines = renderer.wrappedText(authorFontId, authorStr, infoW, 2);
-  for (const auto& line : authorLines) {
-    renderer.drawText(authorFontId, infoX, curY, line.c_str(), true);
-    curY += renderer.getLineHeight(authorFontId) + 2;
+  char noParen[192];
+  const char* cand = authorStr;
+  if (renderer.getTextWidth(authorFontId, authorStr, EpdFontFamily::REGULAR) > infoW) {
+    ThemeHomeHelpers::stripParentheticals(authorStr, noParen, sizeof(noParen));
+    if (noParen[0] != '\0') cand = noParen;
   }
-  curY += 4;
-  renderer.drawLine(infoX, curY, infoX + infoW, curY, true);
+  const std::string authorLine = renderer.truncatedText(authorFontId, cand, infoW, EpdFontFamily::REGULAR);
+  renderer.drawText(authorFontId, infoX, curY, authorLine.c_str(), true);
+  curY += renderer.getLineHeight(authorFontId) + 6;
+  SketchDraw::drawSketchLine(renderer, infoX, curY, infoX + infoW, curY, 2, true, 19);
 
   const int stampCenterY = std::max(curY + 26, coverY + 198);
   gStampCache.draw(renderer, UI_12_FONT_ID, infoX + infoW / 2, std::min(stampCenterY, coverY + 214),
@@ -348,10 +352,8 @@ void HomeCardLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunc
   const int prW = renderer.getTextWidth(SMALL_FONT_ID, progRight, EpdFontFamily::BOLD);
   renderer.drawText(SMALL_FONT_ID, innerX + innerW - prW, progLabelY, progRight, true, EpdFontFamily::BOLD);
 
-  const int fillW = static_cast<int>((static_cast<float>(innerW - 4) * data.progressPercent) / 100.0f);
-  if (fillW > 0) {
-    renderer.fillRect(innerX + 2, progBarY + 2, std::min(innerW - 4, fillW), progBarH - 4, true);
-  }
+  SketchDraw::drawSketchProgressBar(renderer, innerX, progBarY, innerW, progBarH, data.progressPercent / 100.0f, true,
+                                    21);
 
   const int tableTopY = progBarY + progBarH + 22;
   const int tableHdrY = tableTopY + 7;

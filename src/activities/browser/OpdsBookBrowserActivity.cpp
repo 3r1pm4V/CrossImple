@@ -574,24 +574,29 @@ void OpdsBookBrowserActivity::render(RenderLock&&) {
                                      : tr(STR_OPEN);
       const char* searchLabel = (!searchTemplate.empty() && selectorIndex == 0) ? tr(STR_SEARCH) : tr(STR_DIR_UP);
       labels =
-          mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), confirmLabel, searchLabel, tr(STR_DIR_DOWN));
+          mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), confirmLabel, searchLabel, tr(STR_DIR_DOWN),
+                                DockAction::Back, DockAction::Confirm, DockAction::Up, DockAction::Down);
       break;
     }
     case BrowserState::DESCRIPTION:
       labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_DOWNLOAD), tr(STR_PREV_PAGE),
-                                     tr(STR_NEXT_PAGE));
+                                     tr(STR_NEXT_PAGE), DockAction::Back, DockAction::Download, DockAction::Left,
+                                     DockAction::Right);
       break;
     case BrowserState::DOWNLOADING:
-      labels = mappedInput.mapLabels(tr(STR_CANCEL), "", "", "");
+      labels = mappedInput.mapLabels(tr(STR_CANCEL), "", "", "", DockAction::Cancel, DockAction::None, DockAction::None,
+                                     DockAction::None);
       break;
     case BrowserState::ERROR:
-      labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_RETRY), "", "");
+      labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_RETRY), "", "", DockAction::Back,
+                                     DockAction::Retry, DockAction::None, DockAction::None);
       break;
     default:
-      labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), "", "", "");
+      labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), "", "", "", DockAction::Back,
+                                     DockAction::None, DockAction::None, DockAction::None);
       break;
   }
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  GUI.drawButtonHints(renderer, labels);
 
   uiReady = false;
   renderUiApp(app, uiTarget);

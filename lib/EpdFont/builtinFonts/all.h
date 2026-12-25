@@ -45,3 +45,7 @@
 #include <builtinFonts/inter_12_bold.h>
 #include <builtinFonts/inter_12_regular.h>
 #include <builtinFonts/inter_8_regular.h>
+#include <builtinFonts/playpen_10_bold.h>
+#include <builtinFonts/playpen_10_regular.h>
+#include <builtinFonts/playpen_12_bold.h>
+#include <builtinFonts/playpen_12_regular.h>

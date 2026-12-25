@@ -612,7 +612,17 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
         const std::string coverPath = useExactHomeThumb
                                           ? exactHomeCoverPath(book, exactThumbW, exactThumbH)
                                           : UITheme::getCoverThumbPath(book.coverBmpPath, coverHeight);
-        if (coverPath.empty() || !Storage.exists(coverPath.c_str())) {
+        const bool existsBefore = !coverPath.empty() && Storage.exists(coverPath.c_str());
+        const unsigned freeHeap =
+#ifdef ESP_PLATFORM
+            static_cast<unsigned>(ESP.getFreeHeap());
+#else
+            0U;
+#endif
+        LOG_INF("HOME", "Thumb check: path='%s' req=%dx%d exists=%d freeHeap=%u", coverPath.c_str(),
+                useExactHomeThumb ? exactThumbW : 0, useExactHomeThumb ? exactThumbH : coverHeight,
+                existsBefore ? 1 : 0, freeHeap);
+        if (coverPath.empty() || !existsBefore) {
           if (FsHelpers::hasEpubExtension(book.path)) {
             Epub epub(book.path, "/.crosspoint");
             showLoadingProgress(10 + progress * progressIncrement);
@@ -630,6 +640,14 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
                     : epub.generateThumbBmp(useExactHomeThumb ? exactThumbW : 0,
                                             useExactHomeThumb ? exactThumbH : coverHeight, &renderer,
                                             SETTINGS.getReaderFontId());
+            LOG_INF("HOME", "Thumb gen epub: path='%s' ok=%d hasCover=%d freeHeap=%u", coverPath.c_str(),
+                    success ? 1 : 0, epub.hasCoverImage() ? 1 : 0,
+#ifdef ESP_PLATFORM
+                    static_cast<unsigned>(ESP.getFreeHeap())
+#else
+                    0U
+#endif
+            );
             if (!success && !epub.hasCoverImage()) {
               markCoverMissing(book);
             }
@@ -731,6 +749,11 @@ void HomeActivity::onEnter() {
   hasBookmarks = BookmarkStore::hasAnyBookmarks();
   hasClippings = ClippingStore::hasAnyClippings();
 #endif
+
+  // Retry thumbnail generation on Home re-entry if cover was not rendered from real cache.
+  if (!coverRendered) {
+    recentsLoaded = false;
+  }
 
   selectorIndex = 0;
   minimalMenuOpen = false;
@@ -1648,8 +1671,9 @@ void HomeActivity::render(RenderLock&&) {
           [&menuItems](int index) { return menuItems[index].icon; });
       if (showMinimalHomeButtonHints(mappedInput)) {
         const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT),
-                                                  tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-        GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+                                                  tr(STR_DIR_UP), tr(STR_DIR_DOWN), DockAction::Back,
+                                                  DockAction::Confirm, DockAction::Up, DockAction::Down);
+        GUI.drawButtonHints(renderer, labels);
       }
       displayHomeBuffer();
       return;
@@ -1750,8 +1774,10 @@ void HomeActivity::render(RenderLock&&) {
       [&menuItems](int index) { return menuItems[index].icon; });
 
   const char* readLabel = recentBooks.empty() ? "" : tr(STR_READ);
-  const auto labels = mappedInput.mapLabels(readLabel, tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  const auto labels = mappedInput.mapLabels(
+      readLabel, tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN),
+      recentBooks.empty() ? DockAction::None : DockAction::Play, DockAction::Confirm, DockAction::Up, DockAction::Down);
+  GUI.drawButtonHints(renderer, labels);
 
   displayHomeBuffer();
 

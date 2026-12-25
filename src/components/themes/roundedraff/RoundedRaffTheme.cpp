@@ -15,6 +15,7 @@
 #include "DeviceCapabilities.h"
 #include "components/TouchRegistry.h"
 #include "components/UITheme.h"
+#include "components/themes/SketchDraw.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
 
@@ -165,8 +166,8 @@ void RoundedRaffTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
       }
 
       // Draw either way
-      renderer.drawRoundedRect(tileX + (tileWidth - coverWidth) / 2, imgY, coverWidth,
-                               RoundedRaffMetrics::values.homeCoverHeight, 1, kCoverRadius, true);
+      SketchDraw::drawSketchRoundedRect(renderer, tileX + (tileWidth - coverWidth) / 2, imgY, coverWidth,
+                                        RoundedRaffMetrics::values.homeCoverHeight, kCoverRadius, 2, true, 9);
 
       if (!hasCover) {
         // Render empty cover
@@ -398,129 +399,4 @@ void RoundedRaffTheme::drawList(const GfxRenderer& renderer, Rect rect, int item
   }
 
   drawScrollBar(renderer, rect, itemCount, pageStartIndex, pageItems);
-}
-
-void RoundedRaffTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
-                                       const char* btn4, const bool allowInvertedText) const {
-  if (!deviceUsesFrontButtonHints(gpio)) return;
-
-  const GfxRenderer::Orientation origOrientation = renderer.getOrientation();
-  const bool invertText = allowInvertedText && origOrientation == GfxRenderer::Orientation::PortraitInverted;
-  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
-
-  const int pageWidth = renderer.getScreenWidth();
-  const int pageHeight = renderer.getScreenHeight();
-  const int sidePadding = std::max(
-      20, static_cast<int>(std::max(renderer.getViewableInsets().edges[1], renderer.getViewableInsets().edges[3])));
-  const int groupGap = 10;
-  const int bottomMargin = 10 + UITheme::getButtonHintsBottomInset(renderer);
-  const int hintHeight = RoundedRaffMetrics::values.buttonHintsHeight - 10;  // 30px total guide height
-  const int groupWidth = (pageWidth - sidePadding * 2 - groupGap) / 2;
-  const int outlineY = pageHeight - hintHeight - bottomMargin;
-
-  const char* leftOuterLabel = invertText ? btn4 : btn1;
-  const char* leftInnerLabel = invertText ? btn3 : btn2;
-  const char* rightInnerLabel = invertText ? btn2 : btn3;
-  const char* rightOuterLabel = invertText ? btn1 : btn4;
-
-  const bool backDisabled = (leftOuterLabel == nullptr || leftOuterLabel[0] == '\0');
-  const int leftGroupX = sidePadding;
-  const int rightGroupX = leftGroupX + groupWidth + groupGap;
-#if FREEINK_DEVICE_METALIO_EINK4
-  const int hitTop = std::max(0, outlineY - 12);
-  const int hitHeight = pageHeight - hitTop;
-  const int hitBackX = 0;
-  const int hitBackW = leftGroupX + groupWidth / 2;
-  const int hitConfirmW = groupWidth - groupWidth / 2 + groupGap / 2;
-  const int hitLeftX = rightGroupX - groupGap / 2;
-  const int hitLeftW = groupWidth / 2 + groupGap / 2;
-  const int hitRightW = pageWidth - (rightGroupX + groupWidth / 2);
-#else
-  const int hitTop = outlineY;
-  const int hitHeight = hintHeight;
-  const int hitBackX = leftGroupX;
-  const int hitBackW = groupWidth / 2;
-  const int hitConfirmW = groupWidth - groupWidth / 2;
-  const int hitLeftX = rightGroupX;
-  const int hitLeftW = groupWidth / 2;
-  const int hitRightW = groupWidth - groupWidth / 2;
-#endif
-  if (!backDisabled) {
-    TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(
-                                         renderer, Rect{hitBackX, hitTop, hitBackW, hitHeight},
-                                         origOrientation), HalGPIO::BTN_BACK,
-                                     TouchRegistry::Button);
-  }
-  const std::string backLabel = backDisabled ? "" : std::string(leftOuterLabel);
-  // Callers should provide the button labels. If a label is not specified, it should render empty.
-  const std::string selectText = (leftInnerLabel && leftInnerLabel[0] != '\0') ? std::string(leftInnerLabel) : "";
-  const std::string upText = (rightInnerLabel && rightInnerLabel[0] != '\0') ? std::string(rightInnerLabel) : "";
-  const std::string downText = (rightOuterLabel && rightOuterLabel[0] != '\0') ? std::string(rightOuterLabel) : "";
-  if (!selectText.empty()) {
-    TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(
-        renderer, Rect{leftGroupX + groupWidth / 2, hitTop, hitConfirmW, hitHeight},
-        origOrientation), HalGPIO::BTN_CONFIRM,
-        TouchRegistry::Button);
-  }
-  if (!upText.empty()) {
-    TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(
-                                         renderer, Rect{hitLeftX, hitTop, hitLeftW, hitHeight},
-                                         origOrientation), HalGPIO::BTN_LEFT,
-                                     TouchRegistry::Button);
-  }
-  if (!downText.empty()) {
-    TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(
-        renderer, Rect{rightGroupX + groupWidth / 2, hitTop, hitRightW, hitHeight},
-        origOrientation), HalGPIO::BTN_RIGHT,
-        TouchRegistry::Button);
-  }
-
-  const int outerButtonWidth = groupWidth / 2;
-  const int innerButtonWidth = groupWidth - outerButtonWidth;
-  const auto drawHintGroup = [&renderer, outlineY, hintHeight](const int x, const int width) {
-    // Ensure button hints always "win" visually even if other elements accidentally render into this area.
-    renderer.fillRect(x, outlineY, width, hintHeight, false);
-    renderer.drawRoundedRect(x, outlineY, width, hintHeight, 2, kBottomRadius, true);
-  };
-  const auto drawGroupedHints = [&drawHintGroup, outerButtonWidth, innerButtonWidth](
-                                    const int groupX, const char* outerLabel, const char* innerLabel) {
-    if (outerLabel != nullptr && innerLabel != nullptr) {
-      drawHintGroup(groupX, outerButtonWidth + innerButtonWidth);
-    } else if (outerLabel != nullptr) {
-      drawHintGroup(groupX, outerButtonWidth);
-    } else if (innerLabel != nullptr) {
-      drawHintGroup(groupX + outerButtonWidth, innerButtonWidth);
-    }
-  };
-
-  // A nullptr means the caller intentionally wants the reader pixels retained.
-  // Empty strings still render an empty group so old hint pixels are cleared.
-  drawGroupedHints(leftGroupX, leftOuterLabel, leftInnerLabel);
-  drawGroupedHints(rightGroupX, rightInnerLabel, rightOuterLabel);
-
-  const int selectWidth = renderer.getTextWidth(kGuideFontId, selectText.c_str(), EpdFontFamily::REGULAR);
-  const int upWidth = renderer.getTextWidth(kGuideFontId, upText.c_str(), EpdFontFamily::REGULAR);
-  const int downWidth = renderer.getTextWidth(kGuideFontId, downText.c_str(), EpdFontFamily::REGULAR);
-  constexpr int innerEdgePadding = 16;
-
-  const int backX = leftGroupX + innerEdgePadding;
-  const int selectX = leftOuterLabel == nullptr ? leftGroupX + outerButtonWidth + (innerButtonWidth - selectWidth) / 2
-                                                : leftGroupX + groupWidth - innerEdgePadding - selectWidth;
-  const int upX =
-      rightOuterLabel == nullptr ? rightGroupX + (outerButtonWidth - upWidth) / 2 : rightGroupX + innerEdgePadding;
-  const int downX = rightInnerLabel == nullptr ? rightGroupX + outerButtonWidth + (innerButtonWidth - downWidth) / 2
-                                               : rightGroupX + groupWidth - innerEdgePadding - downWidth;
-
-  renderer.setOrientation(invertText ? GfxRenderer::Orientation::PortraitInverted : GfxRenderer::Orientation::Portrait);
-  const int textY = (invertText ? bottomMargin : outlineY) + (hintHeight - renderer.getLineHeight(kGuideFontId)) / 2;
-
-  if (!backDisabled) {
-    renderer.drawText(kGuideFontId, backX, textY, backLabel.c_str(), true, EpdFontFamily::REGULAR);
-  }
-  renderer.drawText(kGuideFontId, selectX, textY, selectText.c_str(), true, EpdFontFamily::REGULAR);
-
-  renderer.drawText(kGuideFontId, upX, textY, upText.c_str(), true, EpdFontFamily::REGULAR);
-  renderer.drawText(kGuideFontId, downX, textY, downText.c_str(), true, EpdFontFamily::REGULAR);
-
-  renderer.setOrientation(origOrientation);
 }

@@ -297,11 +297,31 @@ bool fallbackEstimatedTimeLeft(const BookReadingStats& stats, const float progre
 }
 
 bool estimatedTimeLeft(const BookReadingStats& stats, const float progressPercent, uint32_t& seconds) {
-  if (stats.estimatedTimeLeftSeconds > 0) {
-    seconds = stats.estimatedTimeLeftSeconds;
+  // Always compute from current progress percent and total reading seconds to ensure
+  // consistency. The cached estimatedTimeLeftSeconds may be from a previous session
+  // with different reading pace/progress, leading to illogical combinations like:
+  // Reading Time=2h 40m, Progress=22%, Time Left=2h 20m
+  const bool ok = fallbackEstimatedTimeLeft(stats, progressPercent, seconds);
+  if (ok) {
+    LOG_INF("DASH", "TimeLeft: source=fallback progress=%.2f%% totalSec=%lu estSec=%lu", progressPercent,
+            static_cast<unsigned long>(stats.totalReadingSeconds),
+            static_cast<unsigned long>(seconds));
     return true;
   }
-  return fallbackEstimatedTimeLeft(stats, progressPercent, seconds);
+  // Fallback failed (e.g., progressPercent out of range or totalReadingSeconds too small).
+  // Use cached estimate only as last resort; the cached value may be stale if progress
+  // has changed since it was computed, which is the root cause of bugs like:
+  //   Reading Time=2h 40m, Progress=22%, Time Left=2h 20m (illogical)
+  if (stats.estimatedTimeLeftSeconds > 0) {
+    seconds = stats.estimatedTimeLeftSeconds;
+    LOG_INF("DASH", "TimeLeft: using cached estimate progress=%.2f%% totalSec=%lu estSec=%lu",
+            progressPercent, static_cast<unsigned long>(stats.totalReadingSeconds),
+            static_cast<unsigned long>(stats.estimatedTimeLeftSeconds));
+    return true;
+  }
+  LOG_INF("DASH", "TimeLeft: unavailable progress=%.2f%% totalSec=%lu", progressPercent,
+            static_cast<unsigned long>(stats.totalReadingSeconds));
+  return false;
 }
 
 bool showBookStatsForPath(const std::string& path) {

@@ -52,8 +52,9 @@ void AlertActivity::render(RenderLock&&) {
   }
 
   const auto labels = mappedInput.mapLabels(
-      goHomeOnBack ? mappedInput.withBackArrow(tr(STR_HOME)) : mappedInput.withBackArrow(tr(STR_BACK)), "", "", "");
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+      goHomeOnBack ? mappedInput.withBackArrow(tr(STR_HOME)) : mappedInput.withBackArrow(tr(STR_BACK)), "", "", "",
+      goHomeOnBack ? DockAction::Home : DockAction::Back, DockAction::None, DockAction::None, DockAction::None);
+  GUI.drawButtonHints(renderer, labels);
 
   renderer.displayBuffer();
 }

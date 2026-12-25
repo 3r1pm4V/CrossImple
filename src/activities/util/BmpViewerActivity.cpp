@@ -37,8 +37,9 @@ std::string imageDisplayName(const std::string& path) {
 void drawImageError(GfxRenderer& renderer, const MappedInputManager& mappedInput, const char* message) {
   renderer.clearScreen();
   renderer.drawCenteredText(UI_10_FONT_ID, renderer.getScreenHeight() / 2, message);
-  const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), "", "", "");
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), "", "", "", DockAction::Back,
+                                            DockAction::None, DockAction::None, DockAction::None);
+  GUI.drawButtonHints(renderer, labels);
   renderer.displayBuffer(HalDisplay::HALF_REFRESH);
 }
 
@@ -132,8 +133,10 @@ bool BmpViewerActivity::renderPngImage() {
                   currentImageIndex < static_cast<int>(siblingImages.size()) - 1);
 
   const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SET_SLEEP_COVER),
-                                            (hasPrevious ? "<" : nullptr), (hasNext ? ">" : nullptr));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+                                            (hasPrevious ? "<" : nullptr), (hasNext ? ">" : nullptr), DockAction::Back,
+                                            DockAction::Confirm, hasPrevious ? DockAction::Left : DockAction::None,
+                                            hasNext ? DockAction::Right : DockAction::None);
+  GUI.drawButtonHints(renderer, labels);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   return true;
 }
@@ -207,14 +210,16 @@ void BmpViewerActivity::drawImage() {
       bool hasNext = (siblingImages.size() > 1 && currentImageIndex != -1 &&
                       currentImageIndex < static_cast<int>(siblingImages.size()) - 1);
 
-      const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SET_SLEEP_COVER),
-                                                (hasPrevious ? "<" : nullptr), (hasNext ? ">" : nullptr));
+      const auto labels = mappedInput.mapLabels(
+          mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SET_SLEEP_COVER), (hasPrevious ? "<" : nullptr),
+          (hasNext ? ">" : nullptr), DockAction::Back, DockAction::Confirm,
+          hasPrevious ? DockAction::Left : DockAction::None, hasNext ? DockAction::Right : DockAction::None);
 
       GUI.fillPopupProgress(renderer, popupRect, 50);
 
       const auto drawFrame = [&]() {
         if (!renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight)) return false;
-        GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+        GUI.drawButtonHints(renderer, labels);
         return true;
       };
       renderer.clearScreen();

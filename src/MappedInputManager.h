@@ -11,6 +11,7 @@
 #include "util/RemoteButtonInput.h"
 
 class GfxRenderer;
+enum class DockAction : uint8_t;
 
 class MappedInputManager {
  public:
@@ -47,6 +48,10 @@ class MappedInputManager {
     const char* btn2;
     const char* btn3;
     const char* btn4;
+    DockAction action1 = static_cast<DockAction>(1);  // DockAction::TextOnly
+    DockAction action2 = static_cast<DockAction>(1);
+    DockAction action3 = static_cast<DockAction>(1);
+    DockAction action4 = static_cast<DockAction>(1);
   };
 
   // A label can be passed as plain text or as a localized arrow fragment plus
@@ -264,6 +269,8 @@ class MappedInputManager {
   Label withNextPageArrow(const char* text) const;
   const char* resolveLabel(Label label) const;
   Labels mapLabels(Label back, Label confirm, Label previous, Label next) const;
+  Labels mapLabels(Label back, Label confirm, Label previous, Label next, DockAction backAction, DockAction confirmAction,
+                   DockAction previousAction, DockAction nextAction) const;
   // Returns the raw front button index that was pressed this frame (or -1 if none).
   int getPressedFrontButton() const;
   // Returns the raw front button index that was released this frame (or -1 if none).

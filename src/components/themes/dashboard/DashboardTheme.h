@@ -8,7 +8,7 @@ namespace DashboardMetrics {
 constexpr ThemeMetrics makeValues() {
   ThemeMetrics v = MinimalMetrics::values;
   v.homeTopPadding = 50;
-  v.homeCoverHeight = 445;
+  v.homeCoverHeight = 450;
   v.homeCoverTileHeight = 684;
   v.homeRecentBooksCount = 1;
   v.homeContinueReadingInMenu = false;
@@ -17,8 +17,8 @@ constexpr ThemeMetrics makeValues() {
 }
 
 constexpr ThemeMetrics values = makeValues();
-constexpr int homeCoverImageWidth = 296;
-constexpr int homeCoverImageHeight = 444;
+constexpr int homeCoverImageWidth = 300;
+constexpr int homeCoverImageHeight = 450;
 }  // namespace DashboardMetrics
 
 class DashboardTheme : public MinimalTheme {

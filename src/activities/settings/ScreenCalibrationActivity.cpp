@@ -327,7 +327,9 @@ void ScreenCalibrationActivity::render(RenderLock&&) {
   const auto labels =
       mappedInput.mapLabels(mappedInput.withBackArrow(editing ? tr(STR_BACK) : tr(STR_CANCEL)),
                             editing ? tr(STR_CONFIRM) : (selected < EDGE_COUNT ? tr(STR_EDIT) : tr(STR_SELECT)),
-                            editing ? "-" : tr(STR_DIR_UP), editing ? "+" : tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+                            editing ? "-" : tr(STR_DIR_UP), editing ? "+" : tr(STR_DIR_DOWN),
+                            editing ? DockAction::Back : DockAction::Cancel, DockAction::Confirm,
+                            editing ? DockAction::Minus : DockAction::Up, editing ? DockAction::Plus : DockAction::Down);
+  GUI.drawButtonHints(renderer, labels);
   renderer.displayBuffer();
 }

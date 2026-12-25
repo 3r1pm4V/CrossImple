@@ -2127,8 +2127,10 @@ void SettingsActivity::render(RenderLock&&) {
                                mappedInput.menuButton(MappedInputManager::Button::Up) == MappedInputManager::Button::Up;
   const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), confirmLabel,
                                             (horizontalFront ? tr(STR_DIR_LEFT) : tr(STR_DIR_UP)),
-                                            (horizontalFront ? tr(STR_DIR_RIGHT) : tr(STR_DIR_DOWN)));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+                                            (horizontalFront ? tr(STR_DIR_RIGHT) : tr(STR_DIR_DOWN)), DockAction::Back,
+                                            DockAction::Confirm, horizontalFront ? DockAction::Left : DockAction::Up,
+                                            horizontalFront ? DockAction::Right : DockAction::Down);
+  GUI.drawButtonHints(renderer, labels);
 
   // Always use standard refresh for settings screen
   renderer.displayBuffer();

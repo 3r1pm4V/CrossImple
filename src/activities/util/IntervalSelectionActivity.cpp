@@ -696,8 +696,9 @@ void IntervalSelectionActivity::render(RenderLock&&) {
     drawStepHintLine(barY + 30, StrId::STR_FRONT_BUTTONS, smallStep);
     drawStepHintLine(barY + 52, StrId::STR_SIDE_BUTTONS, largeStep);
 
-    const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT), "-", "+");
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, readerActivity);
+    const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT), "-", "+",
+                                              DockAction::Back, DockAction::Confirm, DockAction::Minus, DockAction::Plus);
+    GUI.drawButtonHints(renderer, labels, readerActivity);
   }
 
   renderer.displayBuffer();

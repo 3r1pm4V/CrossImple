@@ -12,6 +12,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "components/themes/SketchDraw.h"
+#include "components/themes/ThemeHomeHelpers.h"
 #include "components/themes/minimal/MinimalTheme.h"
 #include "fontIds.h"
 
@@ -205,17 +207,6 @@ void drawCircleOutline(const GfxRenderer& renderer, const int cx, const int cy, 
   }
 }
 
-void drawCircleFilled(const GfxRenderer& renderer, const int cx, const int cy, const int r) {
-  const int rSq = r * r;
-  for (int dy = -r; dy <= r; ++dy) {
-    for (int dx = -r; dx <= r; ++dx) {
-      if (dx * dx + dy * dy <= rSq) {
-        renderer.drawPixel(cx + dx, cy + dy, true);
-      }
-    }
-  }
-}
-
 void drawCircleHalf(const GfxRenderer& renderer, const int cx, const int cy, const int r, const int thickness) {
   drawCircleOutline(renderer, cx, cy, r, thickness);
   const int rSq = r * r;
@@ -275,12 +266,15 @@ void drawStaticSunBackground(const GfxRenderer& renderer, const HomeLauncherData
 
   // Cover frame (200x304 at right)
   renderer.fillRect(coverX, coverY, coverW, coverH, false);
-  renderer.drawRect(coverX, coverY, coverW, coverH, 2, true);
+  SketchDraw::drawSketchRoundedRect(renderer, coverX, coverY, coverW, coverH, 8, 2, true, 5);
 
-  // Two stats boxes frame (top 2px, bottom 1px, vertical divider 1px)
-  renderer.fillRect(data.contentRect.x + kPadX, statsTopY, statsW, 2, true);
-  renderer.drawLine(data.contentRect.x + kPadX, statsBotY, data.contentRect.x + kPadX + statsW, statsBotY, true);
-  renderer.drawLine(data.contentRect.x + W / 2, statsTopY + 14, data.contentRect.x + W / 2, statsBotY - 14, true);
+  // Two stats boxes frame (top 2px, bottom 2px, vertical divider 2px)
+  SketchDraw::drawSketchLine(renderer, data.contentRect.x + kPadX, statsTopY, data.contentRect.x + kPadX + statsW,
+                             statsTopY, 2, true, 7);
+  SketchDraw::drawSketchLine(renderer, data.contentRect.x + kPadX, statsBotY, data.contentRect.x + kPadX + statsW,
+                             statsBotY, 2, true, 9);
+  SketchDraw::drawSketchLine(renderer, data.contentRect.x + W / 2, statsTopY + 14, data.contentRect.x + W / 2,
+                             statsBotY - 14, 2, true, 11);
 }
 
 void drawSunHeader(const GfxRenderer& renderer, const HomeLauncherData& data) {
@@ -372,55 +366,51 @@ void HomeSunLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunch
   const int btnY = coverY + coverH - btnH;
   const int barY = btnY - 18;
 
-  // Title (serif bold) + Author (italic), constrained strictly above barY
-  ensureScalableBuiltinSize(const_cast<GfxRenderer&>(renderer), 1, 18);
-  ensureScalableBuiltinSize(const_cast<GfxRenderer&>(renderer), 1, 11);
-  ensureScalableBuiltinSize(const_cast<GfxRenderer&>(renderer), 1, 22);
-  const int titleFontId = scalableBuiltinReaderFontId(1, 18);
-  const int authorFontId = scalableBuiltinReaderFontId(1, 11);
-
-  const char* titleStr =
-      (data.book && !data.book->title.empty()) ? data.book->title.c_str() : tr(STR_CARD_NO_BOOK);
-  const int maxTitleLines = (barY - curY >= 80) ? 2 : 1;
-  const auto titleLines = renderer.wrappedText(titleFontId, titleStr, leftW, maxTitleLines, EpdFontFamily::BOLD);
-  for (const auto& line : titleLines) {
-    if (curY + renderer.getLineHeight(titleFontId) > barY - 22) break;
-    renderer.drawText(titleFontId, leftX, curY, line.c_str(), true, EpdFontFamily::BOLD);
-    curY += renderer.getLineHeight(titleFontId);
-  }
-  curY += 2;
-
-  const std::string cleanedAuthor = data.book ? home_launcher::cleanAuthorName(data.book->author) : std::string{};
-  const char* authorStr = !cleanedAuthor.empty() ? cleanedAuthor.c_str() : "—";
+  // Title (Playpen Bold) + Author (Playpen Medium), constrained strictly above barY
+  const int titleFontId = renderer.filenameFontId(PLAYPEN_12_FONT_ID);
+  const int authorFontId = renderer.filenameFontId(PLAYPEN_10_FONT_ID);
   const int authorLineH = renderer.getLineHeight(authorFontId);
-  const int maxAuthorLines = std::max(0, (barY - 4 - curY) / std::max(1, authorLineH));
-  if (maxAuthorLines > 0) {
-    const auto authorLines = renderer.wrappedText(authorFontId, authorStr, leftW, std::min(2, maxAuthorLines),
-                                                  EpdFontFamily::ITALIC);
-    for (const auto& line : authorLines) {
-      if (curY + authorLineH > barY - 4) break;
-      renderer.drawText(authorFontId, leftX, curY, line.c_str(), true, EpdFontFamily::ITALIC);
-      curY += authorLineH;
+  const int maxTitleLines = (barY - curY >= renderer.getLineHeight(titleFontId) * 2 + authorLineH + 10) ? 2 : 1;
+
+  if (data.book) {
+    const int titleLimitY = barY - authorLineH - 8;
+    const char* titleStr = data.book->title.empty() ? tr(STR_CARD_NO_BOOK) : data.book->title.c_str();
+    const auto titleLines = renderer.wrappedText(titleFontId, titleStr, leftW, maxTitleLines, EpdFontFamily::BOLD);
+    for (const auto& line : titleLines) {
+      if (curY + renderer.getLineHeight(titleFontId) > titleLimitY) break;
+      renderer.drawText(titleFontId, leftX, curY, line.c_str(), true, EpdFontFamily::BOLD);
+      curY += renderer.getLineHeight(titleFontId);
     }
+    curY += 6;
+    const std::string cleanedAuthor = home_launcher::cleanAuthorName(data.book->author);
+    const char* authorStr = !cleanedAuthor.empty() ? cleanedAuthor.c_str() : "—";
+    if (curY + authorLineH <= barY - 4) {
+      char noParen[192];
+      const char* cand = authorStr;
+      if (renderer.getTextWidth(authorFontId, authorStr, EpdFontFamily::REGULAR) > leftW) {
+        ThemeHomeHelpers::stripParentheticals(authorStr, noParen, sizeof(noParen));
+        if (noParen[0] != '\0') cand = noParen;
+      }
+      const std::string line = renderer.truncatedText(authorFontId, cand, leftW, EpdFontFamily::REGULAR);
+      renderer.drawText(authorFontId, leftX, curY, line.c_str(), true, EpdFontFamily::REGULAR);
+    }
+  } else {
+    renderer.drawText(titleFontId, leftX, curY, tr(STR_CARD_NO_BOOK), true, EpdFontFamily::BOLD);
   }
 
-  renderer.fillRect(leftX, barY, leftW, 10, false);
-  renderer.drawRect(leftX, barY, leftW, 10, 2, true);
-  const int fillW = static_cast<int>((static_cast<float>(leftW - 4) * data.progressPercent) / 100.0f);
-  if (fillW > 0) {
-    renderer.fillRect(leftX + 2, barY + 2, std::min(leftW - 4, fillW), 6, true);
-  }
+  SketchDraw::drawSketchProgressBar(renderer, leftX, barY, leftW, 10, data.progressPercent / 100.0f, true, 9);
 
-  renderer.fillRoundedRect(leftX, btnY, leftW, btnH, 6, Color::Black);
+  SketchDraw::fillSketchRoundedRect(renderer, leftX, btnY, leftW, btnH, 8, Color::Black, 11);
   const char* btnLabel = tr(STR_SUN_CONTINUE);
-  const int btnTextW = renderer.getTextWidth(UI_12_FONT_ID, btnLabel, EpdFontFamily::BOLD);
-  const int btnTextH = renderer.getLineHeight(UI_12_FONT_ID);
-  renderer.drawText(UI_12_FONT_ID, leftX + (leftW - btnTextW) / 2, btnY + (btnH - btnTextH) / 2, btnLabel, false,
+  const int btnTextW = renderer.getTextWidth(PLAYPEN_12_FONT_ID, btnLabel, EpdFontFamily::BOLD);
+  const int btnTextH = renderer.getLineHeight(PLAYPEN_12_FONT_ID);
+  renderer.drawText(PLAYPEN_12_FONT_ID, leftX + (leftW - btnTextW) / 2, btnY + (btnH - btnTextH) / 2, btnLabel, false,
                     EpdFontFamily::BOLD);
 
   // 4. Two stats boxes side by side
   const int statsTopY = data.contentRect.y + 396;
   const int midX = data.contentRect.x + W / 2;
+  ensureScalableBuiltinSize(const_cast<GfxRenderer&>(renderer), 1, 22);
   const int bigStatFont = scalableBuiltinReaderFontId(1, 22);
 
   renderer.drawText(SMALL_FONT_ID, leftX, statsTopY + 14, tr(STR_CARD_TODAY), true);
@@ -443,14 +433,14 @@ void HomeSunLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunch
     const int cx = leftX + stepX * i + stepX / 2;
     const uint32_t m = data.last7DaysMinutes[i];
     if (m >= kDotFullMin) {
-      drawCircleFilled(renderer, cx, circlesY, 10);
+      SketchDraw::drawSketchCircle(renderer, cx, circlesY, 10, true, 2, true, static_cast<uint8_t>(i + 1));
     } else if (m >= kDotHalfMin) {
       drawCircleHalf(renderer, cx, circlesY, 10, 2);
     } else {
-      drawCircleOutline(renderer, cx, circlesY, 10, 2);
+      SketchDraw::drawSketchCircle(renderer, cx, circlesY, 10, false, 2, true, static_cast<uint8_t>(i + 1));
     }
     if (i == 6) {
-      drawCircleOutline(renderer, cx, circlesY, 13, 1);
+      SketchDraw::drawSketchCircle(renderer, cx, circlesY, 13, false, 2, true, 17);
     }
     const int lw = renderer.getTextWidth(SMALL_FONT_ID, data.last7DaysShort[i], EpdFontFamily::BOLD);
     renderer.drawText(SMALL_FONT_ID, cx - lw / 2, circlesY + 20, data.last7DaysShort[i], true, EpdFontFamily::BOLD);

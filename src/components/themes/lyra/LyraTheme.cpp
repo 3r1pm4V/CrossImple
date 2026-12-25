@@ -18,6 +18,8 @@
 #include "activities/reader/BookReadingStats.h"
 #include "components/TouchRegistry.h"
 #include "components/UITheme.h"
+#include "components/themes/SketchDraw.h"
+#include "components/themes/ThemeHomeHelpers.h"
 #include "components/UiAppHelpers.h"
 #include "components/icons/readingStatsIcons.h"
 #include "fontIds.h"
@@ -372,77 +374,6 @@ void LyraTheme::drawListWithMetrics(const GfxRenderer& renderer, Rect rect, int 
   }
 }
 
-void LyraTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
-                                const char* btn4, const bool allowInvertedText) const {
-  if (!deviceUsesFrontButtonHints(gpio)) return;
-
-  const GfxRenderer::Orientation orig_orientation = renderer.getOrientation();
-  const bool invertText = allowInvertedText && orig_orientation == GfxRenderer::Orientation::PortraitInverted;
-  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
-
-  const int pageHeight = renderer.getScreenHeight();
-#if FREEINK_DEVICE_METALIO_EINK4
-  constexpr int buttonWidth = 106;
-  constexpr int narrowButtonPositions[] = {16, 130, 244, 358};
-#else
-  constexpr int buttonWidth = 80;
-  constexpr int narrowButtonPositions[] = {58, 146, 254, 342};
-#endif
-  constexpr int smallButtonHeight = 15;
-  constexpr int buttonHeight = LyraMetrics::values.buttonHintsHeight;
-  const int buttonY =
-      LyraMetrics::values.buttonHintsHeight + UITheme::getButtonHintsBottomInset(renderer);  // Distance from bottom
-  const int textYOffset = std::max(1, (buttonHeight - renderer.getTextHeight(SMALL_FONT_ID)) / 2);
-  // Keyed to the portrait panel width: the 528-wide X3 gets more spacing than
-  // the 480-wide boards (X4, X4 Pro, and the other 800x480 panels).
-  constexpr int wideButtonPositions[] = {65, 157, 291, 383};
-  const int* buttonPositions = renderer.getScreenWidth() >= 528 ? wideButtonPositions : narrowButtonPositions;
-  const char* labels[] = {btn1, btn2, btn3, btn4};
-
-  for (int i = 0; i < 4; i++) {
-    const int x = UITheme::getHintSafeX(renderer, buttonPositions[i], buttonWidth);
-    if (labels[i] != nullptr && labels[i][0] != '\0') {
-#if FREEINK_DEVICE_METALIO_EINK4
-      const int hitLeft = (i == 0) ? 0 : (x - 4);
-      const int hitRight = (i == 3) ? renderer.getScreenWidth() : (x + buttonWidth + 4);
-      const int hitTop = std::max(0, pageHeight - buttonY - 12);
-      const Rect hitRect{hitLeft, hitTop, hitRight - hitLeft, pageHeight - hitTop};
-#else
-      const Rect hitRect{x, pageHeight - buttonY, buttonWidth, buttonHeight};
-#endif
-      TouchRegistry::getInstance().add(UITheme::portraitHintRectToLogical(renderer, hitRect, orig_orientation), i,
-                                       TouchRegistry::Button);
-      // Draw the filled background and border for a FULL-sized button
-      renderer.fillRoundedRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, cornerRadius, Color::White);
-      renderer.drawRoundedRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, 1, cornerRadius, true, true, false,
-                               false, true);
-    } else if (labels[i] != nullptr) {
-      // Clear the previous full-sized hint before drawing the inactive marker.
-      // Dictionary chaining can otherwise leave its old label visible.
-      renderer.fillRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, false);
-      const int smallButtonY = pageHeight - smallButtonHeight - UITheme::getButtonHintsBottomInset(renderer);
-      renderer.fillRoundedRect(x, smallButtonY, buttonWidth, smallButtonHeight, cornerRadius, Color::White);
-      renderer.drawRoundedRect(x, smallButtonY, buttonWidth, smallButtonHeight, 1, cornerRadius, true, true, false,
-                               false, true);
-    }
-  }
-
-  renderer.setOrientation(invertText ? GfxRenderer::Orientation::PortraitInverted : GfxRenderer::Orientation::Portrait);
-  const int textY =
-      invertText ? UITheme::getButtonHintsBottomInset(renderer) + textYOffset : pageHeight - buttonY + textYOffset;
-
-  for (int i = 0; i < 4; i++) {
-    if (labels[i] != nullptr && labels[i][0] != '\0') {
-      const int x = buttonPositions[invertText ? 3 - i : i];
-      const int textWidth = renderer.getTextWidth(SMALL_FONT_ID, labels[i]);
-      const int textX = UITheme::getHintSafeX(renderer, x + (buttonWidth - 1 - textWidth) / 2, textWidth);
-      renderer.drawText(SMALL_FONT_ID, textX, textY, labels[i]);
-    }
-  }
-
-  renderer.setOrientation(orig_orientation);
-}
-
 void LyraTheme::drawSideButtonHints(const GfxRenderer& renderer, const char* topBtn, const char* bottomBtn) const {
   if (gpio.hasTouch()) return;
 
@@ -546,8 +477,8 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
       }
 
       // Draw either way
-      renderer.drawRect(tileX + hPaddingInSelection, tileY + hPaddingInSelection, coverWidth,
-                        LyraMetrics::values.homeCoverHeight, true);
+      SketchDraw::drawSketchRoundedRect(renderer, tileX + hPaddingInSelection, tileY + hPaddingInSelection, coverWidth,
+                                        LyraMetrics::values.homeCoverHeight, 6, 2, true, 7);
 
       if (!hasCover) {
         // Render empty cover
@@ -557,8 +488,13 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
         drawLucideIcon(renderer, icon_book_open_32, tileX + hPaddingInSelection + 24, tileY + hPaddingInSelection + 24);
       }
 
-      coverBufferStored = storeCoverBuffer();
-      coverRendered = coverBufferStored;  // Only consider it rendered if we successfully stored the buffer
+      if (hasCover) {
+        coverBufferStored = storeCoverBuffer();
+        coverRendered = coverBufferStored;  // Only consider it rendered if we successfully stored real cover
+      } else {
+        coverBufferStored = false;
+        coverRendered = false;
+      }
     }
 
     bool bookSelected = (selectorIndex == 0);
@@ -579,16 +515,21 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
                                hPaddingInSelection, cornerRadius, false, false, true, true, Color::LightGray);
     }
 
-    auto titleLines = renderer.wrappedText(renderer.filenameFontId(UI_12_FONT_ID), book.title.c_str(), textWidth, 3,
-                                           EpdFontFamily::BOLD);
-
-    auto author = renderer.truncatedText(renderer.filenameFontId(UI_10_FONT_ID), book.author.c_str(), textWidth);
-    const int titleLineHeight = renderer.getLineHeight(renderer.filenameFontId(UI_12_FONT_ID));
+    const int titleFont = renderer.filenameFontId(PLAYPEN_12_FONT_ID);
+    const int authorFont = renderer.filenameFontId(PLAYPEN_10_FONT_ID);
+    auto titleLines = renderer.wrappedText(titleFont, book.title.c_str(), textWidth, 2, EpdFontFamily::BOLD);
+    char cleanAuthor[192];
+    const char* authorCand = book.author.c_str();
+    if (renderer.getTextWidth(authorFont, authorCand, EpdFontFamily::REGULAR) > textWidth) {
+      ThemeHomeHelpers::stripParentheticals(authorCand, cleanAuthor, sizeof(cleanAuthor));
+      if (cleanAuthor[0] != '\0') authorCand = cleanAuthor;
+    }
+    auto author = renderer.truncatedText(authorFont, authorCand, textWidth);
+    const int titleLineHeight = renderer.getLineHeight(titleFont);
     const int statsLineHeight = renderer.getLineHeight(renderer.filenameFontId(SMALL_FONT_ID));
-    const int progressLineHeight = renderer.getLineHeight(renderer.filenameFontId(UI_10_FONT_ID));
+    const int progressLineHeight = renderer.getLineHeight(renderer.filenameFontId(PLAYPEN_10_FONT_ID));
     const int titleBlockHeight = titleLineHeight * static_cast<int>(titleLines.size());
-    const int authorHeight =
-        book.author.empty() ? 0 : (renderer.getLineHeight(renderer.filenameFontId(UI_10_FONT_ID)) * 3 / 2);
+    const int authorHeight = book.author.empty() ? 0 : (renderer.getLineHeight(authorFont) + 6);
     const bool hasStats = (stats != nullptr && stats->sessionCount > 0);
     const bool hasProgress = progressPercent >= 0.0f;
     const int statsBlockHeight = hasStats ? (statsLineHeight * 2 + 6) : 0;
@@ -597,13 +538,13 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
     int titleY = tileY + tileHeight / 2 - totalBlockHeight / 2;
     const int textX = tileX + hPaddingInSelection + coverWidth + LyraMetrics::values.verticalSpacing;
     for (const auto& line : titleLines) {
-      renderer.drawText(renderer.filenameFontId(UI_12_FONT_ID), textX, titleY, line.c_str(), true, EpdFontFamily::BOLD);
+      renderer.drawText(titleFont, textX, titleY, line.c_str(), true, EpdFontFamily::BOLD);
       titleY += titleLineHeight;
     }
     if (!book.author.empty()) {
-      titleY += renderer.getLineHeight(UI_10_FONT_ID) / 2;
-      renderer.drawText(renderer.filenameFontId(UI_10_FONT_ID), textX, titleY, author.c_str(), true);
-      titleY += renderer.getLineHeight(UI_10_FONT_ID);
+      titleY += 6;
+      renderer.drawText(authorFont, textX, titleY, author.c_str(), true);
+      titleY += renderer.getLineHeight(authorFont);
     }
     if (hasStats) {
       titleY += 6;

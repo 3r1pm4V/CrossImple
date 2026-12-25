@@ -344,8 +344,9 @@ void ClockOffsetActivity::render(RenderLock&&) {
   }
 
   const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_NEXT_FIELD), tr(STR_DIR_UP),
-                                            tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+                                            tr(STR_DIR_DOWN), DockAction::Back, DockAction::Right, DockAction::Up,
+                                            DockAction::Down);
+  GUI.drawButtonHints(renderer, labels);
 
   renderer.displayBuffer();
 }

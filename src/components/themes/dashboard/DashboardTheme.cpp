@@ -8,6 +8,7 @@
 #include <HalGPIO.h>
 #include <HalStorage.h>
 #include <I18n.h>
+#include <Logging.h>
 #include <Xtc.h>
 
 #include <algorithm>
@@ -25,6 +26,8 @@
 #include "activities/reader/ReadingStatsUtils.h"
 #include "components/TouchRegistry.h"
 #include "components/UITheme.h"
+#include "components/themes/SketchDraw.h"
+#include "components/themes/ThemeHomeHelpers.h"
 #include "components/UiAppHelpers.h"
 #include "components/icons/afternoon.h"
 #include "components/icons/book24.h"
@@ -37,16 +40,16 @@
 namespace {
 constexpr int kContentInsetX4 = 20;
 constexpr int kContentInsetX3 = 75;
-constexpr int kTopInset = 20;
+constexpr int kTopInset = 14;
 constexpr int kCoverCornerRadius = 8;
-constexpr int kStatsColumnWidth = 105;
-constexpr int kStatsColumnWidthWide = 120;
+constexpr int kStatsColumnWidth = 125;
+constexpr int kStatsColumnWidthWide = 140;
 constexpr int kCoverStatsGap = 15;
 constexpr int kPairInwardShiftX3 = 15;
-constexpr int kTitleTopGap = 28;
-constexpr int kTitleChapterGap = 8;
+constexpr int kTitleTopGap = 20;
+constexpr int kTitleChapterGap = 6;
 constexpr int kBookTitleMaxLines = 2;
-constexpr int kBookChapterMaxLines = 2;
+constexpr int kBookChapterMaxLines = 1;
 constexpr int kFooterIconSize = 24;
 constexpr int kFooterIconTextGap = 18;
 constexpr int kFooterBottomGap = 57;
@@ -101,7 +104,8 @@ std::string coverPathForRect(const RecentBook& book, const Rect& imageRect) {
 void drawMissingBookCover(const GfxRenderer& renderer, const Rect& coverRect, const RecentBook& book) {
   renderer.fillRoundedRect(coverRect.x, coverRect.y, coverRect.width, coverRect.height, kCoverCornerRadius,
                            Color::White);
-  renderer.drawRoundedRect(coverRect.x, coverRect.y, coverRect.width, coverRect.height, 1, kCoverCornerRadius, true);
+  SketchDraw::drawSketchRoundedRect(renderer, coverRect.x, coverRect.y, coverRect.width, coverRect.height,
+                                    kCoverCornerRadius, 2, true, 11);
 
   constexpr int iconSize = 32;
   drawLucideIcon(renderer, icon_book_open_32, coverRect.x + (coverRect.width - iconSize) / 2, coverRect.y + 36);
@@ -109,22 +113,30 @@ void drawMissingBookCover(const GfxRenderer& renderer, const Rect& coverRect, co
   constexpr int textPadding = 14;
   const int textW = coverRect.width - textPadding * 2;
   const char* title = book.title.empty() ? book.path.c_str() : book.title.c_str();
-  auto titleLines = renderer.wrappedText(renderer.filenameFontId(UI_12_FONT_ID), title, textW, 4, EpdFontFamily::BOLD);
-  const int lineH = renderer.getLineHeight(renderer.filenameFontId(UI_12_FONT_ID));
+  auto titleLines = renderer.wrappedText(renderer.filenameFontId(PLAYPEN_12_FONT_ID), title, textW, 4, EpdFontFamily::BOLD);
+  const int lineH = renderer.getLineHeight(renderer.filenameFontId(PLAYPEN_12_FONT_ID));
   int textY = coverRect.y + (coverRect.height - static_cast<int>(titleLines.size()) * lineH) / 2;
   for (const auto& line : titleLines) {
-    const int lineW = renderer.getTextWidth(renderer.filenameFontId(UI_12_FONT_ID), line.c_str(), EpdFontFamily::BOLD);
-    renderer.drawText(renderer.filenameFontId(UI_12_FONT_ID), coverRect.x + (coverRect.width - lineW) / 2, textY,
+    const int lineW =
+        renderer.getTextWidth(renderer.filenameFontId(PLAYPEN_12_FONT_ID), line.c_str(), EpdFontFamily::BOLD);
+    renderer.drawText(renderer.filenameFontId(PLAYPEN_12_FONT_ID), coverRect.x + (coverRect.width - lineW) / 2, textY,
                       line.c_str(), true, EpdFontFamily::BOLD);
     textY += lineH;
   }
 }
 
-void drawBookCover(const GfxRenderer& renderer, const Rect& coverRect, const RecentBook& book,
+bool drawBookCover(const GfxRenderer& renderer, const Rect& coverRect, const RecentBook& book,
                    const Color backgroundColor) {
   bool hasCover = false;
   const std::string coverBmpPath = coverPathForRect(book, coverRect);
-  if (!coverBmpPath.empty() && Storage.exists(coverBmpPath.c_str())) {
+  const bool exists = !coverBmpPath.empty() && Storage.exists(coverBmpPath.c_str());
+  const unsigned freeHeap =
+#ifdef ESP_PLATFORM
+      static_cast<unsigned>(ESP.getFreeHeap());
+#else
+      0U;
+#endif
+  if (exists) {
     FsFile file;
     if (Storage.openFileForRead("HOME", coverBmpPath, file)) {
       Bitmap bitmap(file);
@@ -137,17 +149,30 @@ void drawBookCover(const GfxRenderer& renderer, const Rect& coverRect, const Rec
         renderer.drawBitmap(bitmap, bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height);
         renderer.maskRoundedRectOutsideCorners(bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height,
                                                kCoverCornerRadius, backgroundColor);
-        renderer.drawRoundedRect(bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height, 1, kCoverCornerRadius,
-                                 true);
+        SketchDraw::drawSketchRoundedRect(renderer, bitmapRect.x, bitmapRect.y, bitmapRect.width, bitmapRect.height,
+                                          kCoverCornerRadius, 2, true, 13);
         hasCover = true;
+      } else {
+        LOG_INF("DASH", "Cover read parseErr: path='%s' req=%dx%d exists=1 freeHeap=%u", coverBmpPath.c_str(),
+                coverRect.width, coverRect.height, freeHeap);
       }
       file.close();
+    } else {
+      LOG_INF("DASH", "Cover read openErr: path='%s' req=%dx%d exists=1 freeHeap=%u", coverBmpPath.c_str(),
+              coverRect.width, coverRect.height, freeHeap);
     }
+  } else {
+    LOG_INF("DASH", "Cover read missing: path='%s' req=%dx%d exists=0 freeHeap=%u", coverBmpPath.c_str(),
+            coverRect.width, coverRect.height, freeHeap);
   }
 
   if (!hasCover) {
     drawMissingBookCover(renderer, coverRect, book);
+  } else {
+    LOG_INF("DASH", "Cover read ok: path='%s' req=%dx%d exists=1 freeHeap=%u", coverBmpPath.c_str(), coverRect.width,
+            coverRect.height, freeHeap);
   }
+  return hasCover;
 }
 
 void drawRightAlignedText(const GfxRenderer& renderer, const int fontId, const int rightX, const int y,
@@ -157,24 +182,8 @@ void drawRightAlignedText(const GfxRenderer& renderer, const int fontId, const i
   renderer.drawText(fontId, rightX - width, y, text, black, style);
 }
 
-void formatCompactDuration(const uint32_t seconds, char* buf, const size_t len) {
-  if (seconds < 60) {
-    snprintf(buf, len, "%s", tr(STR_STATS_LESS_THAN_MIN));
-    return;
-  }
-  const uint32_t minutes = (seconds + 30u) / 60u;
-  if (minutes < 60) {
-    snprintf(buf, len, "%lu min", static_cast<unsigned long>(minutes));
-    return;
-  }
-  const uint32_t hours = minutes / 60u;
-  const uint32_t remainder = minutes % 60u;
-  if (remainder == 0) {
-    snprintf(buf, len, "%luh", static_cast<unsigned long>(hours));
-  } else {
-    snprintf(buf, len, "%luh %lum", static_cast<unsigned long>(hours), static_cast<unsigned long>(remainder));
-  }
-}
+  using ThemeHomeHelpers::drawBookTitleAndAuthor;
+  using ThemeHomeHelpers::formatCompactDuration;
 
 bool fallbackEstimatedTimeLeft(const BookReadingStats& stats, const float progressPercent, uint32_t& seconds) {
   seconds = 0;
@@ -191,11 +200,29 @@ bool fallbackEstimatedTimeLeft(const BookReadingStats& stats, const float progre
 }
 
 bool estimatedTimeLeft(const BookReadingStats& stats, const float progressPercent, uint32_t& seconds) {
-  if (stats.estimatedTimeLeftSeconds > 0) {
-    seconds = stats.estimatedTimeLeftSeconds;
+  // Always compute from current progress percent and total reading seconds to ensure
+  // consistency. The cached estimatedTimeLeftSeconds may be from a previous session
+  // with different reading pace/progress, leading to illogical combinations like:
+  // Reading Time=2h 40m, Progress=22%, Time Left=2h 20m
+  const bool ok = fallbackEstimatedTimeLeft(stats, progressPercent, seconds);
+  if (ok) {
+    LOG_INF("DASH", "TimeLeft: source=fallback progress=%.2f%% totalSec=%lu estSec=%lu", progressPercent,
+            static_cast<unsigned long>(stats.totalReadingSeconds),
+            static_cast<unsigned long>(seconds));
     return true;
   }
-  return fallbackEstimatedTimeLeft(stats, progressPercent, seconds);
+  // Fallback failed (e.g., progressPercent out of range or totalReadingSeconds too small).
+  // Use cached estimate only as last resort, and log warning about potential staleness.
+  if (stats.estimatedTimeLeftSeconds > 0) {
+    seconds = stats.estimatedTimeLeftSeconds;
+    LOG_INF("DASH", "TimeLeft: using cached estimate progress=%.2f%% totalSec=%lu estSec=%lu",
+            progressPercent, static_cast<unsigned long>(stats.totalReadingSeconds),
+            static_cast<unsigned long>(stats.estimatedTimeLeftSeconds));
+    return true;
+  }
+  LOG_INF("DASH", "TimeLeft: unavailable progress=%.2f%% totalSec=%lu", progressPercent,
+            static_cast<unsigned long>(stats.totalReadingSeconds));
+  return false;
 }
 
 bool estimateFinishDateFromDailyPace(const BookReadingStats& stats, const ReadingStatsDateTime& today,
@@ -228,7 +255,7 @@ bool estimateFinishDateFromDailyPace(const BookReadingStats& stats, const Readin
 const char* dayCountText(const uint16_t days) { return days == 1 ? tr(STR_STATS_DAY) : tr(STR_STATS_DAYS); }
 
 int statsBlockHeight(const GfxRenderer& renderer) {
-  const int valueLineH = renderer.getLineHeight(UI_12_FONT_ID);
+  const int valueLineH = renderer.getLineHeight(PLAYPEN_12_FONT_ID);
   const int labelLineH = renderer.getLineHeight(SMALL_FONT_ID);
   return valueLineH + kStatsValueLabelGap + labelLineH;
 }
@@ -243,8 +270,18 @@ int statsBlockTop(const Rect& coverRect, const int index, const int blockH, cons
 
 void drawStatsRow(const GfxRenderer& renderer, const int rightX, const int y, const char* value, const char* label,
                   const bool black = true) {
-  const int valueLineH = renderer.getLineHeight(UI_12_FONT_ID);
-  drawRightAlignedText(renderer, UI_12_FONT_ID, rightX, y, value, true, black);
+  const int maxW = isWideScreen(renderer) ? kStatsColumnWidthWide : kStatsColumnWidth;
+  int valueFont = PLAYPEN_12_FONT_ID;
+  if (renderer.getTextWidth(valueFont, value, EpdFontFamily::BOLD) > maxW) {
+    valueFont = PLAYPEN_10_FONT_ID;
+    if (renderer.getTextWidth(valueFont, value, EpdFontFamily::BOLD) > maxW) {
+      valueFont = SMALL_FONT_ID;
+    }
+  }
+  const int valueLineH = renderer.getLineHeight(PLAYPEN_12_FONT_ID);
+  const int actualValH = renderer.getLineHeight(valueFont);
+  const int valOffsetY = std::max(0, (valueLineH - actualValH) / 2);
+  drawRightAlignedText(renderer, valueFont, rightX, y + valOffsetY, value, true, black);
   drawRightAlignedText(renderer, SMALL_FONT_ID, rightX, y + valueLineH + kStatsValueLabelGap, label, false, black);
 }
 
@@ -285,7 +322,7 @@ void drawDashboardStats(const GfxRenderer& renderer, const Rect& coverRect, cons
 
   int rowIndex = 0;
   int rowY = statsBlockTop(coverRect, rowIndex, blockH, rowCount);
-  BookReadingStats::formatDuration(bookStats.totalReadingSeconds, value, sizeof(value));
+  formatCompactDuration(bookStats.totalReadingSeconds, value, sizeof(value));
   drawStatsRow(renderer, rightX, rowY, value, tr(STR_STATS_TIME_LBL), black);
 
   rowY = statsBlockTop(coverRect, ++rowIndex, blockH, rowCount);
@@ -308,7 +345,7 @@ void drawDashboardStats(const GfxRenderer& renderer, const Rect& coverRect, cons
     rowY = statsBlockTop(coverRect, ++rowIndex, blockH, rowCount);
     if (hasDaySpan) {
       const uint16_t dailyAverageDays = std::max<uint16_t>(1, daysReading);
-      BookReadingStats::formatDuration(bookStats.totalReadingSeconds / dailyAverageDays, value, sizeof(value));
+      formatCompactDuration(bookStats.totalReadingSeconds / dailyAverageDays, value, sizeof(value));
     } else {
       snprintf(value, sizeof(value), "-");
     }
@@ -451,22 +488,22 @@ void formatStreakStat(const GlobalReadingStats* globalStats, char* buf, const si
 
 void drawIconLabel(const GfxRenderer& renderer, const uint8_t* icon, const int iconX, const int centerY,
                    const char* label, const int maxTextW, const bool inverted = false) {
-  const std::string visibleLabel = renderer.truncatedText(UI_10_FONT_ID, label, maxTextW);
-  const int lineH = renderer.getLineHeight(UI_10_FONT_ID);
+  const std::string visibleLabel = renderer.truncatedText(PLAYPEN_10_FONT_ID, label, maxTextW);
+  const int lineH = renderer.getLineHeight(PLAYPEN_10_FONT_ID);
   if (inverted) {
     renderer.drawIconInverted(icon, iconX, centerY - kFooterIconSize / 2, kFooterIconSize, kFooterIconSize);
   } else {
     renderer.drawIcon(icon, iconX, centerY - kFooterIconSize / 2, kFooterIconSize, kFooterIconSize);
   }
-  renderer.drawText(UI_10_FONT_ID, iconX + kFooterIconSize + kFooterIconTextGap, centerY - lineH / 2,
+  renderer.drawText(PLAYPEN_10_FONT_ID, iconX + kFooterIconSize + kFooterIconTextGap, centerY - lineH / 2,
                     visibleLabel.c_str(), !inverted);
 }
 
 void drawRightAlignedIconLabel(const GfxRenderer& renderer, const uint8_t* icon, const int rightX, const int centerY,
                                const char* label, const int maxTextW, const bool inverted = false) {
-  const std::string visibleLabel = renderer.truncatedText(UI_10_FONT_ID, label, maxTextW);
-  const int labelW = renderer.getTextWidth(UI_10_FONT_ID, visibleLabel.c_str());
-  const int lineH = renderer.getLineHeight(UI_10_FONT_ID);
+  const std::string visibleLabel = renderer.truncatedText(PLAYPEN_10_FONT_ID, label, maxTextW);
+  const int labelW = renderer.getTextWidth(PLAYPEN_10_FONT_ID, visibleLabel.c_str());
+  const int lineH = renderer.getLineHeight(PLAYPEN_10_FONT_ID);
   const int textX = rightX - labelW;
   const int iconX = textX - kFooterIconTextGap - kFooterIconSize;
   if (inverted) {
@@ -474,7 +511,7 @@ void drawRightAlignedIconLabel(const GfxRenderer& renderer, const uint8_t* icon,
   } else {
     renderer.drawIcon(icon, iconX, centerY - kFooterIconSize / 2, kFooterIconSize, kFooterIconSize);
   }
-  renderer.drawText(UI_10_FONT_ID, textX, centerY - lineH / 2, visibleLabel.c_str(), !inverted);
+  renderer.drawText(PLAYPEN_10_FONT_ID, textX, centerY - lineH / 2, visibleLabel.c_str(), !inverted);
 }
 
 void drawLeftAnchoredFooterStat(const GfxRenderer& renderer, const int labelX, const int centerY, const int maxTextW,
@@ -505,19 +542,28 @@ void drawRightAnchoredFooterStat(const GfxRenderer& renderer, const int labelRig
   renderer.drawText(UI_10_FONT_ID, labelX, topY + valueLineH + kStatsValueLabelGap, visibleLabel.c_str(), !inverted);
 }
 
-void drawFooterStats(const GfxRenderer& renderer, const Rect& coverRect, const GlobalReadingStats* globalStats,
-                     const bool inverted = false) {
-  const int inset = contentInset(renderer);
+int computeFooterCenterY(const GfxRenderer& renderer) {
   const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  const int footerY = safe.y + safe.height - kFooterBottomGap;
-  const int centerY = std::max(coverRect.y + coverRect.height + 120, footerY);
+  const int labelLineH = renderer.getLineHeight(PLAYPEN_10_FONT_ID);
+  const int footerHalfH = std::max(kFooterIconSize, labelLineH) / 2;
+  constexpr int kFooterBottomToDockGap = 16;
+  return safe.y + safe.height - kFooterBottomToDockGap - footerHalfH;
+}
+
+void drawFooterStats(const GfxRenderer& renderer, const Rect& coverRect, const int dividerY, const int centerY,
+                     const GlobalReadingStats* globalStats, const bool inverted = false) {
+  const int inset = contentInset(renderer);
+  if (dividerY > coverRect.y + coverRect.height) {
+    SketchDraw::drawSketchLine(renderer, inset, dividerY, renderer.getScreenWidth() - inset, dividerY, 2, !inverted,
+                               21);
+  }
 
   if (!halClock.isAvailable()) {
     char totalTime[40];
     char booksRead[16];
     const uint32_t totalReadingSeconds = globalStats != nullptr ? globalStats->totalReadingSeconds : 0;
     const uint32_t completedBooks = globalStats != nullptr ? globalStats->completedBooks : 0;
-    BookReadingStats::formatDuration(totalReadingSeconds, totalTime, sizeof(totalTime));
+    formatCompactDuration(totalReadingSeconds, totalTime, sizeof(totalTime));
     snprintf(booksRead, sizeof(booksRead), "%lu", static_cast<unsigned long>(completedBooks));
 
     const int halfW = renderer.getScreenWidth() / 2;
@@ -542,32 +588,131 @@ void drawFooterStats(const GfxRenderer& renderer, const Rect& coverRect, const G
                             inverted);
 }
 
-void drawBookText(const GfxRenderer& renderer, const Rect& coverRect, const RecentBook& book,
-                  const char* currentChapterTitle, const bool black = true) {
+void stripParentheticals(const char* src, char* dst, const size_t dstLen) {
+  if (!dst || dstLen == 0) return;
+  dst[0] = '\0';
+  if (!src) return;
+  size_t out = 0;
+  int parenDepth = 0;
+  int bracketDepth = 0;
+  for (size_t i = 0; src[i] != '\0' && out + 1 < dstLen;) {
+    const unsigned char c = static_cast<unsigned char>(src[i]);
+    if (c == '(' || c == '[') {
+      if (c == '(') ++parenDepth;
+      if (c == '[') ++bracketDepth;
+      ++i;
+      continue;
+    }
+    if (c == ')' && parenDepth > 0) {
+      --parenDepth;
+      ++i;
+      continue;
+    }
+    if (c == ']' && bracketDepth > 0) {
+      --bracketDepth;
+      ++i;
+      continue;
+    }
+    // Full-width CJK parentheses: （ U+FF08 (EF BC 88), ） U+FF09 (EF BC 89), 【 U+3010 (E3 80 90), 】 U+3011 (E3 80 91)
+    if (c == 0xEF && static_cast<unsigned char>(src[i + 1]) == 0xBC &&
+        (static_cast<unsigned char>(src[i + 2]) == 0x88 || static_cast<unsigned char>(src[i + 2]) == 0x89)) {
+      if (static_cast<unsigned char>(src[i + 2]) == 0x88) {
+        ++parenDepth;
+      } else if (parenDepth > 0) {
+        --parenDepth;
+      }
+      i += 3;
+      continue;
+    }
+    if (c == 0xE3 && static_cast<unsigned char>(src[i + 1]) == 0x80 &&
+        (static_cast<unsigned char>(src[i + 2]) == 0x90 || static_cast<unsigned char>(src[i + 2]) == 0x91)) {
+      if (static_cast<unsigned char>(src[i + 2]) == 0x90) {
+        ++bracketDepth;
+      } else if (bracketDepth > 0) {
+        --bracketDepth;
+      }
+      i += 3;
+      continue;
+    }
+    if (parenDepth == 0 && bracketDepth == 0) {
+      if (c == ' ' && (out == 0 || dst[out - 1] == ' ')) {
+        ++i;
+        continue;
+      }
+      dst[out++] = src[i];
+    }
+    ++i;
+  }
+  while (out > 0 && dst[out - 1] == ' ') --out;
+  dst[out] = '\0';
+}
+
+struct DashboardFooterLayout {
+  int dividerY;
+  int footerCenterY;
+};
+
+DashboardFooterLayout drawBookText(const GfxRenderer& renderer, const Rect& coverRect, const RecentBook& book,
+                                   const char* currentChapterTitle, const bool black = true) {
   const int inset = contentInset(renderer);
   const int textW = renderer.getScreenWidth() - inset * 2;
   const char* title = book.title.empty() ? book.path.c_str() : book.title.c_str();
-  auto titleLines = renderer.wrappedText(renderer.filenameFontId(UI_12_FONT_ID), title, textW, kBookTitleMaxLines,
-                                         EpdFontFamily::BOLD);
-  int textY = coverRect.y + coverRect.height + kTitleTopGap;
-  const int titleLineH = renderer.getLineHeight(renderer.filenameFontId(UI_12_FONT_ID));
-  for (const auto& line : titleLines) {
-    renderer.drawText(renderer.filenameFontId(UI_12_FONT_ID), coverRect.x, textY, line.c_str(), black,
-                      EpdFontFamily::BOLD);
-    textY += titleLineH;
-  }
+  const int titleFont = renderer.filenameFontId(PLAYPEN_12_FONT_ID);
+  auto titleLines = renderer.wrappedText(titleFont, title, textW, kBookTitleMaxLines, EpdFontFamily::BOLD);
+  const int titleLineH = renderer.getLineHeight(titleFont);
+  const int titleBlockH = static_cast<int>(titleLines.size()) * titleLineH;
 
   const char* subtitle =
       (currentChapterTitle != nullptr && currentChapterTitle[0] != '\0') ? currentChapterTitle : book.author.c_str();
-  if (subtitle != nullptr && subtitle[0] != '\0') {
-    auto subtitleLines =
-        renderer.wrappedText(renderer.filenameFontId(UI_12_FONT_ID), subtitle, textW, kBookChapterMaxLines);
-    int subtitleY = textY + kTitleChapterGap;
-    for (const auto& line : subtitleLines) {
-      renderer.drawText(renderer.filenameFontId(UI_12_FONT_ID), coverRect.x, subtitleY, line.c_str(), black);
-      subtitleY += titleLineH;
-    }
+  const bool hasSub = (subtitle != nullptr && subtitle[0] != '\0');
+  const int subFont = renderer.filenameFontId(PLAYPEN_10_FONT_ID);
+  const int subBlockH = hasSub ? renderer.getLineHeight(subFont) : 0;
+
+  const int footerCenterY = computeFooterCenterY(renderer);
+  const int labelLineH = renderer.getLineHeight(PLAYPEN_10_FONT_ID);
+  const int footerHalfH = std::max(kFooterIconSize, labelLineH) / 2;
+  const int footerTop = footerCenterY - footerHalfH;
+  const int coverBottom = coverRect.y + coverRect.height;
+
+  constexpr int kTitleToAuthorGap = 6;
+  constexpr int kAuthorToDividerGap = 20;
+  const int midGap = hasSub ? kTitleToAuthorGap : 0;
+  const int contentH = titleBlockH + midGap + subBlockH + kAuthorToDividerGap + 2;
+  const int remaining = std::max(0, footerTop - coverBottom - contentH);
+  const int topGap = std::max(6, remaining / 2);
+
+  int textY = coverBottom + topGap;
+  for (const auto& line : titleLines) {
+    renderer.drawText(titleFont, coverRect.x, textY, line.c_str(), black, EpdFontFamily::BOLD);
+    textY += titleLineH;
   }
+
+  if (hasSub) {
+    char cleanSub[192];
+    const char* candidate = subtitle;
+    if (renderer.getTextWidth(subFont, subtitle, EpdFontFamily::REGULAR) > textW) {
+      stripParentheticals(subtitle, cleanSub, sizeof(cleanSub));
+      if (cleanSub[0] != '\0') {
+        candidate = cleanSub;
+      }
+    }
+    const std::string line = renderer.truncatedText(subFont, candidate, textW, EpdFontFamily::REGULAR);
+    const int subtitleY = textY + midGap;
+    bool hasCjk = false;
+    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(line.c_str()); *p != 0; ++p) {
+      if (*p >= 0xE2) {
+        hasCjk = true;
+        break;
+      }
+    }
+    renderer.drawText(subFont, coverRect.x, subtitleY, line.c_str(), black, EpdFontFamily::REGULAR);
+    if (hasCjk) {
+      renderer.drawText(subFont, coverRect.x + 1, subtitleY, line.c_str(), black, EpdFontFamily::REGULAR);
+    }
+    textY = subtitleY + subBlockH;
+  }
+
+  return DashboardFooterLayout{textY + kAuthorToDividerGap, footerCenterY};
 }
 }  // namespace
 
@@ -581,22 +726,30 @@ void DashboardTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const
 
   const Rect coverRect = coverRectForScreen(renderer, rect);
   if (recentBooks.empty()) {
-    renderer.drawRoundedRect(coverRect.x, coverRect.y, coverRect.width, coverRect.height, 1, kCoverCornerRadius, true);
+    SketchDraw::drawSketchRoundedRect(renderer, coverRect.x, coverRect.y, coverRect.width, coverRect.height,
+                                    kCoverCornerRadius, 2, true, 11);
     coverRendered = false;
     coverBufferStored = false;
     return;
   }
 
   if (!coverRendered) {
-    drawBookCover(renderer, coverRect, recentBooks[0], Color::White);
-    coverBufferStored = storeCoverBuffer();
-    coverRendered = coverBufferStored;
+    const bool drewRealCover = drawBookCover(renderer, coverRect, recentBooks[0], Color::White);
+    if (drewRealCover) {
+      coverBufferStored = storeCoverBuffer();
+      coverRendered = coverBufferStored;
+    } else {
+      coverBufferStored = false;
+      coverRendered = false;
+    }
   }
   TouchRegistry::getInstance().add(coverRect, 0, TouchRegistry::Cover);
 
   drawDashboardStats(renderer, coverRect, stats, progressPercent, showBookStatsForPath(recentBooks[0].path));
-  drawBookText(renderer, coverRect, recentBooks[0], currentChapterTitle);
-  if (SETTINGS.shouldTrackReadingStats()) drawFooterStats(renderer, coverRect, globalStats);
+  const DashboardFooterLayout footerLayout = drawBookText(renderer, coverRect, recentBooks[0], currentChapterTitle);
+  if (SETTINGS.shouldTrackReadingStats()) {
+    drawFooterStats(renderer, coverRect, footerLayout.dividerY, footerLayout.footerCenterY, globalStats);
+  }
 }
 
 void DashboardTheme::drawSleepScreen(const GfxRenderer& renderer, const RecentBook& book, const BookReadingStats* stats,
@@ -609,6 +762,8 @@ void DashboardTheme::drawSleepScreen(const GfxRenderer& renderer, const RecentBo
   const Rect coverRect = coverRectForScreen(renderer, contentRect);
   drawBookCover(renderer, coverRect, book, inverted ? Color::White : Color::Black);
   drawDashboardStats(renderer, coverRect, stats, progressPercent, showBookStatsForPath(book.path), inverted);
-  drawBookText(renderer, coverRect, book, currentChapterTitle, inverted);
-  if (SETTINGS.shouldTrackReadingStats()) drawFooterStats(renderer, coverRect, globalStats, !inverted);
+  const DashboardFooterLayout footerLayout = drawBookText(renderer, coverRect, book, currentChapterTitle, inverted);
+  if (SETTINGS.shouldTrackReadingStats()) {
+    drawFooterStats(renderer, coverRect, footerLayout.dividerY, footerLayout.footerCenterY, globalStats, !inverted);
+  }
 }

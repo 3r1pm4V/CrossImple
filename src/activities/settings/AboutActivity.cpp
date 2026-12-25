@@ -400,8 +400,9 @@ void AboutActivity::render(RenderLock&&) {
   renderUiApp(app, uiTarget);
   uiReady = true;
   const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SUPPORT_EXPORT_SHORT),
-                                            tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+                                            tr(STR_DIR_UP), tr(STR_DIR_DOWN), DockAction::Back, DockAction::Download,
+                                            DockAction::Up, DockAction::Down);
+  GUI.drawButtonHints(renderer, labels);
   renderer.displayBuffer();
 }
 
