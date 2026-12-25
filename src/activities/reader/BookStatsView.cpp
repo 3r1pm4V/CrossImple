@@ -15,6 +15,8 @@
 #include "components/TouchHeaderBackButton.h"
 #include "components/TouchRegistry.h"
 #include "components/UITheme.h"
+#include "components/themes/SketchDraw.h"
+#include "components/themes/ThemeHomeHelpers.h"
 #include "components/icons/listIcons.h"
 #include "components/icons/syncIcons.h"
 #include "fontIds.h"
@@ -54,7 +56,7 @@ constexpr StatsLayout kDefaultLayout = {
     .topCardH = 214,
     .globalCardH = 154,
     .sectionTitleH = 34,
-    .sectionTitleFontId = UI_10_FONT_ID,
+    .sectionTitleFontId = PLAYPEN_10_FONT_ID,
     .chartLabelFontId = UI_10_FONT_ID,
     .chartLabelW = 88,
     .barH = 22,
@@ -72,7 +74,7 @@ constexpr StatsLayout kCompactLayout = {
     .topCardH = 156,
     .globalCardH = 110,
     .sectionTitleH = 30,
-    .sectionTitleFontId = UI_10_FONT_ID,
+    .sectionTitleFontId = PLAYPEN_10_FONT_ID,
     .chartLabelFontId = SMALL_FONT_ID,
     .chartLabelW = 78,
     .barH = 16,
@@ -165,7 +167,7 @@ void drawStatsHeader(GfxRenderer& renderer, const MappedInputManager* mappedInpu
 StatsLayout measuredStatsLayout(const GfxRenderer& renderer, StatsLayout layout, const bool showRtcStats) {
   // Chart rows must reserve the text lane, not just the thinner bar bitmap.
   layout.barH = std::max(layout.barH, renderer.getLineHeight(layout.chartLabelFontId));
-  const int cellH = renderer.getLineHeight(UI_12_FONT_ID) + 4 + renderer.getLineHeight(SMALL_FONT_ID);
+  const int cellH = renderer.getLineHeight(PLAYPEN_12_FONT_ID) + 4 + renderer.getLineHeight(SMALL_FONT_ID);
   layout.globalCardH = std::max(layout.globalCardH, layout.topCardTitleH + cellH * 2);
   layout.topCardH = std::max(layout.topCardH, layout.topCardTitleH + cellH * (showRtcStats ? 3 : 2));
   if (statsLandscape(renderer)) {
@@ -291,18 +293,22 @@ void drawCenteredLabel(const GfxRenderer& renderer, const int fontId, const int 
 
 void drawStatCell(const GfxRenderer& renderer, const int x, const int w, const int y, const int h, const char* value,
                   const char* label) {
-  const int valueLineH = renderer.getLineHeight(UI_12_FONT_ID);
+  const int maxValW = std::max(1, w - 8);
+  const int valueFont =
+      renderer.getTextWidth(PLAYPEN_12_FONT_ID, value, EpdFontFamily::BOLD) > maxValW ? PLAYPEN_10_FONT_ID
+                                                                                     : PLAYPEN_12_FONT_ID;
+  const int valueLineH = renderer.getLineHeight(valueFont);
   const int labelLineH = renderer.getLineHeight(SMALL_FONT_ID);
   const int totalTextH = valueLineH + 4 + labelLineH;
   const int textY = y + (h - totalTextH) / 2;
-  drawCenteredLabel(renderer, UI_12_FONT_ID, x, w, textY, value, true);
+  drawCenteredLabel(renderer, valueFont, x, w, textY, value, true);
   drawCenteredLabel(renderer, SMALL_FONT_ID, x, w, textY + valueLineH + 4, label);
 }
 
 void drawSectionCard(const GfxRenderer& renderer, const int x, const int y, const int w, const int h, const char* title,
                      const StatsLayout& layout) {
-  renderer.drawRect(x, y, w, h);
-  renderer.drawLine(x, y + layout.sectionTitleH, x + w, y + layout.sectionTitleH);
+  SketchDraw::drawSketchRoundedRect(renderer, x, y, w, h, 8, 2, true, 5);
+  SketchDraw::drawSketchLine(renderer, x, y + layout.sectionTitleH, x + w, y + layout.sectionTitleH, 2, true, 7);
   drawCenteredLabel(renderer, layout.sectionTitleFontId, x, w,
                     y + (layout.sectionTitleH - renderer.getLineHeight(layout.sectionTitleFontId)) / 2, title, true);
 }
@@ -351,12 +357,12 @@ void drawPerBookStatsCard(GfxRenderer& renderer, const int x, const int y, const
                           const std::string& bookTitle, const BookReadingStats& stats, const float progressPercent,
                           const bool hasEstimatedTimeLeft, const uint32_t estimatedTimeLeftSeconds,
                           const StatsLayout& layout) {
-  renderer.drawRect(x, y, w, h);
-  renderer.drawLine(x, y + layout.topCardTitleH, x + w, y + layout.topCardTitleH);
-  const std::string visibleTitle =
-      renderer.truncatedText(renderer.filenameFontId(UI_10_FONT_ID), bookTitle.c_str(), w - 20, EpdFontFamily::BOLD);
-  drawCenteredLabel(renderer, renderer.filenameFontId(UI_10_FONT_ID), x, w,
-                    y + (layout.topCardTitleH - renderer.getLineHeight(UI_10_FONT_ID)) / 2, visibleTitle.c_str(), true);
+  SketchDraw::drawSketchRoundedRect(renderer, x, y, w, h, 8, 2, true, 9);
+  SketchDraw::drawSketchLine(renderer, x, y + layout.topCardTitleH, x + w, y + layout.topCardTitleH, 2, true, 11);
+  const int cardTitleFont = renderer.filenameFontId(PLAYPEN_10_FONT_ID);
+  const std::string visibleTitle = renderer.truncatedText(cardTitleFont, bookTitle.c_str(), w - 20, EpdFontFamily::BOLD);
+  drawCenteredLabel(renderer, cardTitleFont, x, w,
+                    y + (layout.topCardTitleH - renderer.getLineHeight(cardTitleFont)) / 2, visibleTitle.c_str(), true);
 
   const bool showRtcStats = shouldShowRtcBasedStats();
   const int thirdW = w / 3;
@@ -368,7 +374,7 @@ void drawPerBookStatsCard(GfxRenderer& renderer, const int x, const int y, const
   snprintf(buf, sizeof(buf), "%u", static_cast<unsigned>(stats.sessionCount));
   drawStatCell(renderer, x, thirdW, y + layout.topCardTitleH, rowH, buf, tr(STR_STATS_SESSIONS_LBL));
 
-  BookReadingStats::formatDuration(stats.totalReadingSeconds, buf, sizeof(buf));
+  ThemeHomeHelpers::formatCompactDuration(stats.totalReadingSeconds, buf, sizeof(buf));
   drawStatCell(renderer, x + thirdW, thirdW, y + layout.topCardTitleH, rowH, buf, tr(STR_STATS_TIME_LBL));
 
   if (progressPercent >= 0.0f) {
@@ -379,7 +385,7 @@ void drawPerBookStatsCard(GfxRenderer& renderer, const int x, const int y, const
   drawStatCell(renderer, x + thirdW * 2, thirdW, y + layout.topCardTitleH, rowH, buf, tr(STR_STATS_PROGRESS_LBL));
 
   const uint32_t avgSecs = stats.sessionCount > 0 ? stats.totalReadingSeconds / stats.sessionCount : 0;
-  BookReadingStats::formatDuration(avgSecs, buf, sizeof(buf));
+  ThemeHomeHelpers::formatCompactDuration(avgSecs, buf, sizeof(buf));
   drawStatCell(renderer, x, thirdW, y + layout.topCardTitleH + rowH, rowH, buf, tr(STR_STATS_AVG_SESSION_LBL));
 
   uint32_t fallbackEstimateSeconds = 0;
@@ -387,10 +393,10 @@ void drawPerBookStatsCard(GfxRenderer& renderer, const int x, const int y, const
   const bool hasCachedEstimate = cachedEstimatedTimeLeft(stats, cachedEstimateSeconds);
   const bool hasFallbackEstimate = fallbackEstimatedTimeLeft(stats, progressPercent, fallbackEstimateSeconds);
   if (!stats.isCompleted && (hasEstimatedTimeLeft || hasCachedEstimate || hasFallbackEstimate)) {
-    formatCompactReadingDuration(hasEstimatedTimeLeft ? estimatedTimeLeftSeconds
-                                 : hasCachedEstimate  ? cachedEstimateSeconds
-                                                      : fallbackEstimateSeconds,
-                                 buf, sizeof(buf));
+    ThemeHomeHelpers::formatCompactDuration(hasEstimatedTimeLeft ? estimatedTimeLeftSeconds
+                                            : hasCachedEstimate  ? cachedEstimateSeconds
+                                                                 : fallbackEstimateSeconds,
+                                            buf, sizeof(buf));
   } else {
     snprintf(buf, sizeof(buf), "-");
   }
@@ -452,20 +458,20 @@ void drawPerBookStatsCard(GfxRenderer& renderer, const int x, const int y, const
 // A day with no reading is a real zero, not "< 1 min".
 void formatDailyDuration(const uint32_t seconds, char* buf, const size_t len) {
   if (seconds == 0) {
-    snprintf(buf, len, "0 min");
+    snprintf(buf, len, "0m");
     return;
   }
-  BookReadingStats::formatDuration(seconds, buf, len);
+  ThemeHomeHelpers::formatCompactDuration(seconds, buf, len);
 }
 
 void drawGlobalStatsCard(GfxRenderer& renderer, const int x, const int y, const int w, const int h, const char* title,
                          const GlobalReadingStats& stats, const StatsLayout& layout,
                          const DailyReadingStats::Summary* daily = nullptr) {
-  renderer.drawRect(x, y, w, h);
-  renderer.drawLine(x, y + layout.topCardTitleH, x + w, y + layout.topCardTitleH);
+  SketchDraw::drawSketchRoundedRect(renderer, x, y, w, h, 8, 2, true, 13);
+  SketchDraw::drawSketchLine(renderer, x, y + layout.topCardTitleH, x + w, y + layout.topCardTitleH, 2, true, 15);
   const bool showRtcStats = shouldShowRtcBasedStats();
-  drawCenteredLabel(renderer, UI_10_FONT_ID, x, w,
-                    y + (layout.topCardTitleH - renderer.getLineHeight(UI_10_FONT_ID)) / 2, title, true);
+  drawCenteredLabel(renderer, PLAYPEN_10_FONT_ID, x, w,
+                    y + (layout.topCardTitleH - renderer.getLineHeight(PLAYPEN_10_FONT_ID)) / 2, title, true);
 
   const int thirdW = w / 3;
   const int halfW = w / 2;
@@ -476,7 +482,7 @@ void drawGlobalStatsCard(GfxRenderer& renderer, const int x, const int y, const 
   snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(stats.totalSessions));
   drawStatCell(renderer, x, thirdW, y + layout.topCardTitleH, rowH, buf, tr(STR_STATS_SESSIONS_LBL));
 
-  BookReadingStats::formatDuration(stats.totalReadingSeconds, buf, sizeof(buf));
+  ThemeHomeHelpers::formatCompactDuration(stats.totalReadingSeconds, buf, sizeof(buf));
   drawStatCell(renderer, x + thirdW, thirdW, y + layout.topCardTitleH, rowH, buf, tr(STR_STATS_TIME_LBL));
 
   const uint16_t wpm = stats.wordsPerMinute();
@@ -488,7 +494,7 @@ void drawGlobalStatsCard(GfxRenderer& renderer, const int x, const int y, const 
   drawStatCell(renderer, x + thirdW * 2, thirdW, y + layout.topCardTitleH, rowH, buf, tr(STR_STATS_WORDS_PER_MIN));
 
   const uint32_t avgSecs = stats.totalSessions > 0 ? stats.totalReadingSeconds / stats.totalSessions : 0;
-  BookReadingStats::formatDuration(avgSecs, buf, sizeof(buf));
+  ThemeHomeHelpers::formatCompactDuration(avgSecs, buf, sizeof(buf));
   if (showRtcStats) {
     drawStatCell(renderer, x, thirdW, y + layout.topCardTitleH + rowH, rowH, buf, tr(STR_STATS_AVG_SESSION_LBL));
   } else {
@@ -538,22 +544,19 @@ void drawGlobalStatsCard(GfxRenderer& renderer, const int x, const int y, const 
 
 void drawDateField(const GfxRenderer& renderer, const int x, const int y, const int w, const char* text,
                    const bool selected, const int touchTarget = -1) {
-  const int h = renderer.getLineHeight(UI_12_FONT_ID) + 10;
+  const int h = renderer.getLineHeight(PLAYPEN_12_FONT_ID) + 10;
   if (touchTarget >= 0) {
     TouchRegistry::getInstance().add(Rect(x, y, w, h), touchTarget, TouchRegistry::Item);
   }
   renderer.fillRectDither(x, y, w, h, selected ? Color::LightGray : Color::White);
-  renderer.drawRect(x, y, w, h, true);
-  if (selected) {
-    renderer.drawRect(x + 1, y + 1, w - 2, h - 2, true);
-  }
-  drawCenteredLabel(renderer, UI_12_FONT_ID, x, w, y + 5, text);
+  SketchDraw::drawSketchRoundedRect(renderer, x, y, w, h, 4, selected ? 3 : 2, true, 17);
+  drawCenteredLabel(renderer, PLAYPEN_12_FONT_ID, x, w, y + 5, text);
 }
 
 void drawDateAdjustButton(const GfxRenderer& renderer, const int x, const int y, const int size,
                           const freeink::Icon& icon, const int touchTarget) {
   TouchRegistry::getInstance().add(Rect(x, y, size, size), touchTarget, TouchRegistry::Item);
-  renderer.drawRect(x, y, size, size, true);
+  SketchDraw::drawSketchRoundedRect(renderer, x, y, size, size, 6, 2, true, 19);
   const freeink::ui::BitmapRef bitmap{icon.bits, icon.w, icon.h, freeink::ui::BitmapFormat::Mask1, true};
   freeink::ui::forEachBitmapPixel(
       freeink::ui::Rect{static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(size),
@@ -810,17 +813,17 @@ void renderEditBookDatesPage(GfxRenderer& renderer, const MappedInputManager* ma
 #endif
   const int titleY =
       std::max(safe.y + 96 + UITheme::getDisplayStatusBarHeightIncrease(), safe.y + CompactHeader::contentTop(metrics));
-  const int cardY = titleY + renderer.getLineHeight(UI_12_FONT_ID) + 12;
+  const int cardY = titleY + renderer.getLineHeight(PLAYPEN_12_FONT_ID) + 12;
   const int contentBottom = safe.y + safe.height - metrics.verticalSpacing - actionTotalHeight -
                             (actionTotalHeight ? TouchActionButtons::kDefaultGap : 0);
   const int cardW = safe.width - 120;
   const int cardH = std::min(250, contentBottom - cardY);
   const int cardX = safe.x + (safe.width - cardW) / 2;
-  const std::string visibleTitle = renderer.truncatedText(renderer.filenameFontId(UI_12_FONT_ID), bookTitle.c_str(),
-                                                          safe.width - 80, EpdFontFamily::BOLD);
-  drawCenteredLabel(renderer, renderer.filenameFontId(UI_12_FONT_ID), safe.x, safe.width, titleY, visibleTitle.c_str(),
-                    true);
-  renderer.drawRect(cardX, cardY, cardW, cardH);
+  const int editorTitleFont = renderer.filenameFontId(PLAYPEN_12_FONT_ID);
+  const std::string visibleTitle =
+      renderer.truncatedText(editorTitleFont, bookTitle.c_str(), safe.width - 80, EpdFontFamily::BOLD);
+  drawCenteredLabel(renderer, editorTitleFont, safe.x, safe.width, titleY, visibleTitle.c_str(), true);
+  SketchDraw::drawSketchRoundedRect(renderer, cardX, cardY, cardW, cardH, 8, 2, true, 21);
 
   const int sectionGap = std::min(104, cardH - 126);
   const int row1Y = cardY + 66;
@@ -845,7 +848,7 @@ void renderEditBookDatesPage(GfxRenderer& renderer, const MappedInputManager* ma
   char dayBuf[8];
   char yearBuf[8];
 
-  drawCenteredLabel(renderer, UI_10_FONT_ID, cardX, cardW, cardY + 24, tr(STR_STATS_START_DATE), true);
+  drawCenteredLabel(renderer, PLAYPEN_10_FONT_ID, cardX, cardW, cardY + 24, tr(STR_STATS_START_DATE), true);
   formatReadingStatsMonthToken(stats.startDate, monthBuf, sizeof(monthBuf));
   snprintf(dayBuf, sizeof(dayBuf), "%s", stats.startDate.isValid() ? "" : "-");
   if (stats.startDate.isValid()) {
@@ -861,7 +864,8 @@ void renderEditBookDatesPage(GfxRenderer& renderer, const MappedInputManager* ma
   drawDateField(renderer, fieldStartX + monthW + gap + dayW + gap, row1Y, yearW, yearBuf, selectedField == 2,
                 BookStatsTouchTarget::dateField(2));
 
-  drawCenteredLabel(renderer, UI_10_FONT_ID, cardX, cardW, cardY + 24 + sectionGap, tr(STR_STATS_FINISHED_DATE), true);
+  drawCenteredLabel(renderer, PLAYPEN_10_FONT_ID, cardX, cardW, cardY + 24 + sectionGap, tr(STR_STATS_FINISHED_DATE),
+                    true);
   const bool showFinishedFields = stats.isCompleted && stats.finishedDate.isValid();
   formatReadingStatsMonthToken(showFinishedFields ? stats.finishedDate : ReadingStatsDate{}, monthBuf,
                                sizeof(monthBuf));
@@ -880,7 +884,7 @@ void renderEditBookDatesPage(GfxRenderer& renderer, const MappedInputManager* ma
 
 #if CROSSINK_APP_CAP_TOUCH
   if (showTouchControls) {
-    const int fieldH = renderer.getLineHeight(UI_12_FONT_ID) + 10;
+    const int fieldH = renderer.getLineHeight(PLAYPEN_12_FONT_ID) + 10;
     drawDateAdjustButton(renderer, adjustButtonX, row1Y + (fieldH - adjustButtonSize) / 2, adjustButtonSize,
                          icon_chevron_up_32, BookStatsTouchTarget::DateAdjustUp);
     drawDateAdjustButton(renderer, adjustButtonX, row2Y + (fieldH - adjustButtonSize) / 2, adjustButtonSize,
