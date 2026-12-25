@@ -209,11 +209,11 @@ void HomeSunLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunch
   std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", pct);
 
   int curY = coverY;
-  const int pctFont = renderer.getTextWidth(PLAYPEN_56_FONT_ID, pctBuf, EpdFontFamily::BOLD) > leftW
-                          ? PLAYPEN_22_FONT_ID
-                          : PLAYPEN_56_FONT_ID;
+  const int pctFont = renderer.getTextWidth(PLAYPEN_26_FONT_ID, pctBuf, EpdFontFamily::BOLD) > leftW
+                          ? PLAYPEN_16_FONT_ID
+                          : PLAYPEN_26_FONT_ID;
   renderer.drawText(pctFont, leftX, curY, pctBuf, true, EpdFontFamily::BOLD);
-  curY += renderer.getLineHeight(pctFont) + 6;
+  curY += renderer.getLineHeight(pctFont) + 4;
 
   // Page label "Trang a / b" or "Page a / b"
   char pageBuf[32];
@@ -277,22 +277,22 @@ void HomeSunLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunch
   const int midX = data.contentRect.x + W / 2;
   const int statMaxW = std::max(1, (W / 2) - kPadX - 18);
 
-  renderer.drawText(SMALL_FONT_ID, leftX, statsTopY + 14, tr(STR_CARD_TODAY), true);
+  renderer.drawText(SMALL_FONT_ID, leftX, statsTopY + 12, tr(STR_CARD_TODAY), true);
   char todayBuf[24];
   ThemeHomeHelpers::formatCompactDuration(data.todayMinutes * 60u, todayBuf, sizeof(todayBuf));
   const int todayFont =
-      renderer.getTextWidth(PLAYPEN_22_FONT_ID, todayBuf, EpdFontFamily::BOLD) > statMaxW ? PLAYPEN_12_FONT_ID
-                                                                                         : PLAYPEN_22_FONT_ID;
-  renderer.drawText(todayFont, leftX, statsTopY + 38, todayBuf, true, EpdFontFamily::BOLD);
+      renderer.getTextWidth(PLAYPEN_16_FONT_ID, todayBuf, EpdFontFamily::BOLD) > statMaxW ? PLAYPEN_12_FONT_ID
+                                                                                         : PLAYPEN_16_FONT_ID;
+  renderer.drawText(todayFont, leftX, statsTopY + 36, todayBuf, true, EpdFontFamily::BOLD);
 
   const int rightStatX = midX + 18;
-  renderer.drawText(SMALL_FONT_ID, rightStatX, statsTopY + 14, tr(STR_SUN_LAST_7_DAYS), true);
+  renderer.drawText(SMALL_FONT_ID, rightStatX, statsTopY + 12, tr(STR_SUN_LAST_7_DAYS), true);
   char weekBuf[24];
   ThemeHomeHelpers::formatCompactDuration(data.last7DaysTotalMinutes * 60u, weekBuf, sizeof(weekBuf));
   const int weekFont =
-      renderer.getTextWidth(PLAYPEN_22_FONT_ID, weekBuf, EpdFontFamily::BOLD) > statMaxW ? PLAYPEN_12_FONT_ID
-                                                                                        : PLAYPEN_22_FONT_ID;
-  renderer.drawText(weekFont, rightStatX, statsTopY + 38, weekBuf, true, EpdFontFamily::BOLD);
+      renderer.getTextWidth(PLAYPEN_16_FONT_ID, weekBuf, EpdFontFamily::BOLD) > statMaxW ? PLAYPEN_12_FONT_ID
+                                                                                        : PLAYPEN_16_FONT_ID;
+  renderer.drawText(weekFont, rightStatX, statsTopY + 36, weekBuf, true, EpdFontFamily::BOLD);
 
   // 5. Row of 7 circles (<10: empty, 10..39: half, >=40: full; today i==6 has double ring)
   const int circlesY = data.contentRect.y + 544;

@@ -202,15 +202,15 @@ void drawStaticCardBackground(const GfxRenderer& renderer, const HomeLauncherDat
 
   SketchDraw::drawSketchRoundedRect(renderer, cardX, cardY, cardW, cardH, 8, 2, true, 3);
 
-  const int titleRuleY = cardY + 40;
+  const int titleRuleY = cardY + 10 + renderer.getLineHeight(UI_12_FONT_ID) + 6;
   SketchDraw::drawSketchLine(renderer, innerX, titleRuleY, innerX + innerW, titleRuleY, 2, true, 5);
   SketchDraw::drawSketchLine(renderer, innerX, titleRuleY + 4, innerX + innerW, titleRuleY + 4, 2, true, 7);
 
   const int coverX = innerX;
-  const int coverY = titleRuleY + 18;
+  const int coverY = titleRuleY + 14;
   SketchDraw::drawSketchRoundedRect(renderer, coverX, coverY, 160, 228, 6, 2, true, 9);
 
-  const int progBarY = coverY + 228 + 36;
+  const int progBarY = coverY + 228 + 32;
   constexpr int progBarH = 14;
   (void)progBarH;
 
@@ -372,26 +372,26 @@ void HomeCardLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunc
   const int tableHdrBotY = tableTopY + 28;
   constexpr int rowH = 36;
   constexpr int barH = 14;
-  const int rowTextH = renderer.getTextHeight(UI_12_FONT_ID);
-  const int rowAsc = renderer.getFontAscenderSize(UI_12_FONT_ID);
-  const int textYOff = std::max(4, (rowH - rowTextH) / 2 - 1);
+  const int rowTextH = renderer.getTextHeight(UI_10_FONT_ID);
+  const int rowAsc = renderer.getFontAscenderSize(UI_10_FONT_ID);
+  const int textYOff = std::max(2, (rowH - rowTextH) / 2 - 1);
   const int barYOff = std::max(4, textYOff + rowAsc - barH);
   for (int idx = 0; idx < 5; ++idx) {
     const int i = idx + 2;
     const int rowY = tableHdrBotY + idx * rowH;
-    renderer.drawText(UI_12_FONT_ID, innerX, rowY + textYOff, data.last7DaysDate[i], true);
+    renderer.drawText(UI_10_FONT_ID, innerX, rowY + textYOff, data.last7DaysDate[i], true);
     if (data.last7DaysMinutes[i] > 0) {
       const int bw = std::max(6, static_cast<int>((data.last7DaysMinutes[i] * maxBarW) / maxMin));
       renderer.fillRect(barX, rowY + barYOff, bw, barH, true);
     }
     char minBuf[16];
     std::snprintf(minBuf, sizeof(minBuf), "%lu", static_cast<unsigned long>(data.last7DaysMinutes[i]));
-    const int mw = renderer.getTextWidth(UI_12_FONT_ID, minBuf);
-    renderer.drawText(UI_12_FONT_ID, innerX + innerW - mw, rowY + textYOff, minBuf, true);
+    const int mw = renderer.getTextWidth(UI_10_FONT_ID, minBuf);
+    renderer.drawText(UI_10_FONT_ID, innerX + innerW - mw, rowY + textYOff, minBuf, true);
   }
 
-  const int footY = tableHdrBotY + 5 * rowH + 28;
-  renderer.drawText(SMALL_FONT_ID, innerX, footY + 4, tr(STR_CARD_TODAY), true);
+  const int footY = tableHdrBotY + 5 * rowH + 20;
+  renderer.drawText(SMALL_FONT_ID, innerX, footY + 6, tr(STR_CARD_TODAY), true);
   char todayBuf[24];
   if (data.todayMinutes == 0) {
     std::snprintf(todayBuf, sizeof(todayBuf), "0m");
@@ -400,8 +400,8 @@ void HomeCardLayout::home_draw_full(const GfxRenderer& renderer, const HomeLaunc
   }
   const int todayMaxW = std::max(1, innerW - renderer.getTextWidth(SMALL_FONT_ID, tr(STR_CARD_TODAY)) - 12);
   const int todayFontId =
-      renderer.getTextWidth(PLAYPEN_22_FONT_ID, todayBuf, EpdFontFamily::BOLD) > todayMaxW ? PLAYPEN_12_FONT_ID
-                                                                                          : PLAYPEN_22_FONT_ID;
+      renderer.getTextWidth(PLAYPEN_16_FONT_ID, todayBuf, EpdFontFamily::BOLD) > todayMaxW ? PLAYPEN_12_FONT_ID
+                                                                                          : PLAYPEN_16_FONT_ID;
   const int tw = renderer.getTextWidth(todayFontId, todayBuf, EpdFontFamily::BOLD);
   renderer.drawText(todayFontId, innerX + innerW - tw, footY, todayBuf, true, EpdFontFamily::BOLD);
   fullFrameCache_.captureFromFramebuffer(renderer, data.screenW, data.screenH, stateTag);

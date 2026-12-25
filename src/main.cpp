@@ -256,11 +256,11 @@ EpdFont playpen12RegularFont(&playpen_12_regular);
 EpdFont playpen12BoldFont(&playpen_12_bold);
 EpdFontFamily playpen12FontFamily(&playpen12RegularFont, &playpen12BoldFont, nullptr, nullptr, &uiSymbols10Font);
 
-EpdFont playpen22BoldFont(&playpen_22_bold);
-EpdFontFamily playpen22FontFamily(&playpen22BoldFont, &playpen22BoldFont);
+EpdFont playpen16BoldFont(&playpen_16_bold);
+EpdFontFamily playpen16FontFamily(&playpen16BoldFont, &playpen16BoldFont);
 
-EpdFont playpen56BoldFont(&playpen_56_bold);
-EpdFontFamily playpen56FontFamily(&playpen56BoldFont, &playpen56BoldFont);
+EpdFont playpen26BoldFont(&playpen_26_bold);
+EpdFontFamily playpen26FontFamily(&playpen26BoldFont, &playpen26BoldFont);
 
 const char* resetReasonName(const esp_reset_reason_t reason) {
   switch (reason) {
@@ -1356,8 +1356,8 @@ void setupDisplayAndFonts(const bool seamless, const bool loadReaderResources, c
   renderer.insertFont(SMALL_FONT_ID, smallFontFamily);
   renderer.insertFont(PLAYPEN_10_FONT_ID, playpen10FontFamily);
   renderer.insertFont(PLAYPEN_12_FONT_ID, playpen12FontFamily);
-  renderer.insertFont(PLAYPEN_22_FONT_ID, playpen22FontFamily);
-  renderer.insertFont(PLAYPEN_56_FONT_ID, playpen56FontFamily);
+  renderer.insertFont(PLAYPEN_16_FONT_ID, playpen16FontFamily);
+  renderer.insertFont(PLAYPEN_26_FONT_ID, playpen26FontFamily);
   if (loadReaderResources) {
     sdFontSystem.begin(renderer, preloadSdReaderFont);
   } else {

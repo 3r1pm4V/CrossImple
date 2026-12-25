@@ -449,16 +449,6 @@ void drawContinueReadingOverlay(const GfxRenderer& renderer, const Rect& cardRec
   const RecentBook& book = recentBooks[0];
   const int textX = thumbRect.x + thumbRect.width + 14;
   const int textW = cardRect.x + cardRect.width - kBookCardPad - textX;
-  const char* title = book.title.empty() ? book.path.c_str() : book.title.c_str();
-  const int titleFont = renderer.filenameFontId(PLAYPEN_12_FONT_ID);
-  auto titleLines = renderer.wrappedText(titleFont, title, textW, 2, EpdFontFamily::BOLD);
-  const int lineH = renderer.getLineHeight(titleFont);
-  int textY = cardRect.y + 12;
-  for (const auto& line : titleLines) {
-    renderer.drawText(titleFont, textX, textY, line.c_str(), true, EpdFontFamily::BOLD);
-    textY += lineH;
-  }
-
   const int pct = progressPercent >= 0.0f ? std::clamp(static_cast<int>(std::lround(progressPercent)), 0, 100) : 0;
   char readBuf[48];
   if (stats && stats->totalReadingSeconds >= 60) {
@@ -470,8 +460,19 @@ void drawContinueReadingOverlay(const GfxRenderer& renderer, const Rect& cardRec
   }
   const int readFont =
       renderer.getTextWidth(PLAYPEN_10_FONT_ID, readBuf) > textW ? SMALL_FONT_ID : PLAYPEN_10_FONT_ID;
-  const int barY = cardRect.y + cardRect.height - 22;
+  const int barY = cardRect.y + cardRect.height - 18;
   const int readY = barY - renderer.getLineHeight(readFont) - 4;
+  const char* title = book.title.empty() ? book.path.c_str() : book.title.c_str();
+  const int titleFont = renderer.filenameFontId(PLAYPEN_12_FONT_ID);
+  const int lineH = renderer.getLineHeight(titleFont);
+  int textY = cardRect.y + 10;
+  const int maxTitleLines = (textY + lineH * 2 + 2 <= readY) ? 2 : 1;
+  auto titleLines = renderer.wrappedText(titleFont, title, textW, maxTitleLines, EpdFontFamily::BOLD);
+  for (const auto& line : titleLines) {
+    renderer.drawText(titleFont, textX, textY, line.c_str(), true, EpdFontFamily::BOLD);
+    textY += lineH;
+  }
+
   renderer.drawText(readFont, textX, readY, readBuf, true);
 
   SketchDraw::drawSketchProgressBar(renderer, textX, barY, textW, 8, static_cast<float>(pct) / 100.0f, true, 19);

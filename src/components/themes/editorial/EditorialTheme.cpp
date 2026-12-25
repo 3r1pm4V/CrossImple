@@ -80,7 +80,7 @@ EditorialLayout computeEditorialLayout(const GfxRenderer& renderer, const Rect& 
   constexpr int kDockBottomPad = DockStyle::kDockBottomPad;
   constexpr int kDockSidePad = DockStyle::kDockSidePad;
   constexpr int kStatsH = 92;
-  constexpr int kInfoH = 128;
+  constexpr int kInfoH = 138;
 
   const int dockY = rect.y + screenH - kDockH - kDockBottomPad;
   const int statsY = dockY - kStatsH - 12;
@@ -359,10 +359,10 @@ void drawBookInfoSection(const GfxRenderer& renderer, const Rect& infoRect, cons
 
   // Row 3: Segmented progress bar + percentage + page progress
   const int pct = progressPercent >= 0.0f ? std::clamp(static_cast<int>(std::lround(progressPercent)), 0, 100) : 0;
-  const int barY = infoRect.y + 72;
+  const int barY = row2Y + renderer.getLineHeight(PLAYPEN_10_FONT_ID) + 8;
   drawSegmentedProgressBar(renderer, infoRect.x, barY, infoRect.width, pct, fg);
 
-  const int metaY = barY + 22;
+  const int metaY = barY + 18;
   char pctBuf[16];
   snprintf(pctBuf, sizeof(pctBuf), "%d%%", pct);
   renderer.drawText(SMALL_FONT_ID, infoRect.x, metaY, pctBuf, fg, EpdFontFamily::BOLD);
